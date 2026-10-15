@@ -1,1 +1,149 @@
-# MiniChat-Hub
+# MiniChat Hub
+
+Ứng dụng chat nhóm phục vụ portfolio, thiết kế dùng ASP.NET Core .NET 10,
+PostgreSQL và SignalR cùng React + TypeScript. Repository hiện mới hoàn thành
+bước khởi tạo và có cấu hình CI; chưa có authentication, database hoặc chức năng chat.
+
+## Yêu cầu môi trường
+
+- .NET SDK **10.0.402**, khóa chính xác bằng `global.json` (không roll forward).
+- Node.js **24.21.0**, khóa bằng `.nvmrc`, `.node-version` và `frontend/package.json`.
+- npm **11.19.0**. `frontend/.npmrc` bật `engine-strict` để từ chối môi trường sai phiên bản.
+- Có kết nối tới NuGet và npm khi cài dependency lần đầu.
+
+Nếu dùng nvm hỗ trợ `.nvmrc`, chạy `nvm install` rồi `nvm use` tại root.
+Với nvm-windows, dùng `nvm install 24.21.0` và `nvm use 24.21.0`.
+Kiểm tra bằng `dotnet --version`, `node --version`, `npm --version`.
+Chưa cần Docker/PostgreSQL hoặc secret ở bước này.
+
+## Cấu trúc
+
+```text
+backend/
+  MiniChat.slnx
+  Directory.Build.props
+  Directory.Packages.props
+  src/
+    MiniChat.Domain/
+    MiniChat.Application/
+    MiniChat.Infrastructure/
+    MiniChat.Api/
+  tests/MiniChat.UnitTests/
+frontend/
+docs/
+.github/workflows/ci.yml
+```
+
+Project references: Application → Domain; Infrastructure → Application, Domain;
+Api → Application, Infrastructure. Domain/Application không tham chiếu ASP.NET Core,
+SignalR, EF Core hoặc Identity. Application/Infrastructure hiện chỉ có project
+configuration, chưa tạo service hoặc repository giả.
+
+`MiniChat.UnitTests` là project xUnit chung cho Domain/Application. Hiện chỉ Domain
+có logic để kiểm thử: `MessageContent`, bất biến và so sánh theo giá trị. Nó giữ nguyên
+plain text, từ chối null/whitespace, tối đa 2.000 UTF-16 code units; emoji ngoài BMP
+chiếm hai code units. Chưa có Application use case nên chưa có test Application.
+
+## Chạy backend
+
+Từ root repository:
+
+```sh
+dotnet restore backend/MiniChat.slnx --locked-mode
+dotnet build backend/MiniChat.slnx --no-restore
+dotnet test backend/MiniChat.slnx --no-build --no-restore
+dotnet run --project backend/src/MiniChat.Api --no-build --launch-profile http
+```
+
+Mở [health endpoint](http://localhost:5080/health/live): `GET /health/live` trả
+HTTP 200, `text/plain`, body `Healthy`. Đây là liveness không cần đăng nhập,
+chỉ xác nhận process API đang chạy, không kiểm tra database/readiness. Dùng HTTP
+localhost cho bước phát triển này; cấu hình HTTPS triển khai sẽ được bổ sung sau.
+
+## Chạy frontend
+
+Mở terminal khác tại root:
+
+```sh
+cd frontend
+npm ci
+npm run lint
+npm run typecheck
+npm run build
+npm test
+npm run dev
+```
+
+Mở [trang khởi động](http://localhost:5173). Frontend hiện chỉ hiển thị giới thiệu,
+không gọi backend, không có dữ liệu chat giả. `npm run preview` phục vụ bản build
+tại `http://localhost:4173`; `npm run test:watch` chạy Vitest trong chế độ watch.
+Vitest dùng jsdom + React Testing Library; đây không phải kiểm thử trình duyệt E2E.
+
+## CI và kiểm tra tương đương ở local
+
+[Workflow CI](.github/workflows/ci.yml) chạy trên mỗi `push` và `pull_request`,
+gồm hai job độc lập trên Ubuntu 24.04. Workflow chỉ cấp `contents: read`, không lưu
+Git credentials sau checkout; các action được pin bằng commit SHA của release.
+Không có PostgreSQL service hoặc deploy job và không bỏ qua lỗi build/test.
+
+Backend cài SDK từ `global.json`, restore locked dependencies, build Release,
+chạy unit test và xuất TRX. Nếu bước test đã chạy, workflow upload kết quả kể cả
+khi test thất bại; artifact `backend-test-results` được giữ 7 ngày, tải tại trang
+run trong tab Actions. Nếu restore/build thất bại trước bước test thì không có
+test results để upload. Thiếu file TRX sau khi chạy test cũng được báo lỗi.
+
+Frontend cài Node từ `.nvmrc` và npm từ `packageManager` trong `frontend/package.json`,
+rồi chạy `npm ci`, lint, typecheck, build và `npm test`. Repository đã có test
+`frontend/src/App.test.tsx` kiểm tra trang khởi động bằng Vitest/React Testing Library.
+Không dùng `--passWithNoTests`: mất test hoặc test lỗi sẽ làm job thất bại.
+
+Sau khi cài đúng SDK/Node/npm ở phần yêu cầu môi trường, chạy tại root:
+
+```sh
+dotnet restore backend/MiniChat.slnx --locked-mode
+dotnet build backend/MiniChat.slnx --configuration Release --no-restore
+dotnet test backend/MiniChat.slnx --configuration Release --no-build --no-restore --logger trx --results-directory backend/TestResults
+```
+
+TRX local nằm trong `backend/TestResults/` và được `.gitignore` bỏ qua. Tiếp tục:
+
+```sh
+cd frontend
+npm ci
+npm run lint
+npm run typecheck
+npm run build
+npm test
+```
+
+Kết quả chạy local không thay thế kết quả run thực tế trên GitHub Actions.
+
+## Dependency và cấu hình
+
+- Nullable reference types và implicit usings bật chung trong `backend/Directory.Build.props`.
+- NuGet dùng Central Package Management trong `backend/Directory.Packages.props`;
+  pin version và lưu `packages.lock.json` cho từng project. Chỉ cài package test
+  đang dùng; API dùng health checks sẵn trong ASP.NET Core shared framework.
+- Frontend pin version chính xác, lưu `package-lock.json`; dùng `npm ci` để cài lại.
+- TypeScript 6 được chọn vì tương thích với peer dependency của typescript-eslint
+  đã pin; không tự nâng major khi cài lại. Node types theo major 24.
+- Khi chủ động thay dependency: sửa version, chạy `dotnet restore backend/MiniChat.slnx`
+  hoặc `npm install` trong frontend để cập nhật lock file, rồi chạy lại các kiểm tra.
+- Tailwind dùng [Vite plugin chính thức](https://tailwindcss.com/docs/installation/using-vite).
+  Phiên bản package được đối chiếu npm/NuGet; [Vite](https://vite.dev/guide/) và
+  [xUnit 2.9.3](https://www.nuget.org/packages/xunit/2.9.3) cung cấp tài liệu công cụ.
+
+Không commit secret. `.env` và biến thể local được bỏ qua; chỉ commit `.env.example`
+chứa placeholder khi cần cấu hình ở bước sau. Không log token, password hoặc chat content.
+
+## Tài liệu và phần chưa triển khai
+
+- [Phạm vi](docs/project-scope.md)
+- [Kiến trúc](docs/architecture.md)
+- [Quyền](docs/permissions.md)
+- [REST contracts](docs/api-contracts.md)
+- [Realtime contracts](docs/realtime-contracts.md)
+
+Các tài liệu mô tả đích thiết kế, không phải danh sách tính năng đã hoàn thành.
+PostgreSQL/EF Core, Identity/JWT, phòng chat, SignalR, notification, Docker Compose,
+Testcontainers và Playwright sẽ được thực hiện theo các prompt sau.

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="../MiniChat.Application/MiniChat.Application.csproj" />
+    <ProjectReference Include="../MiniChat.Infrastructure/MiniChat.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

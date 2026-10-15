@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MiniChat.Domain/MiniChat.Domain.csproj" />
+    <Project Path="src/MiniChat.Application/MiniChat.Application.csproj" />
+    <Project Path="src/MiniChat.Infrastructure/MiniChat.Infrastructure.csproj" />
+    <Project Path="src/MiniChat.Api/MiniChat.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MiniChat.UnitTests/MiniChat.UnitTests.csproj" />
+  </Folder>
+</Solution>

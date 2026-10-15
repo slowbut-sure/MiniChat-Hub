@@ -44,6 +44,29 @@ ScaffoldingReadMe.txt
 *~
 CodeCoverage/
 
+# Frontend dependencies and output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+playwright-report/
+test-results/
+
+# Local configuration and secrets (commit only placeholder examples)
+.env.*
+!.env.example
+!.env.*.example
+*.local
+*.pfx
+*.p12
+
+# Editor and operating-system files
+.vs/
+.idea/
+.DS_Store
+Thumbs.db
+TestResults/
+
 # MSBuild Binary and Structured Log
 *.binlog
 

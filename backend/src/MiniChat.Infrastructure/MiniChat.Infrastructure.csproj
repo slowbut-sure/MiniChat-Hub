@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../MiniChat.Application/MiniChat.Application.csproj" />
+    <ProjectReference Include="../MiniChat.Domain/MiniChat.Domain.csproj" />
+  </ItemGroup>
+</Project>

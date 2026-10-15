@@ -1,0 +1,88 @@
+# Hợp đồng SignalR và đồng bộ
+
+Hub endpoint `/hubs/chat`, yêu cầu JWT hợp lệ. JSON payload camelCase, DTO và timestamp/sequence theo [REST](api-contracts.md). Tên method/event giữ chính xác PascalCase bên dưới. Server đóng connection khi JWT hết hạn; client đăng nhập lại, không có refresh token.
+
+## Client → server
+
+| Hub method | Argument | Kết quả | Quyền / tác động |
+| --- | --- | --- | --- |
+| `SubscribeRoom` | `{roomId}` | `HubResult<{roomId}>` | Kiểm tra membership hiện tại rồi thêm connection vào group; idempotent |
+| `UnsubscribeRoom` | `{roomId}` | `HubResult<{roomId}>` | Gỡ chính connection khỏi group; idempotent, không thay membership |
+
+`HubResult<T>` là `{success: true, data: T, error: null}` hoặc `{success: false, data: null, error: {code, message, traceId}}`. Lỗi nghiệp vụ dự kiến dùng code `validation_failed`, `room_not_found`, `membership_required` theo chính sách REST; lỗi vận hành đã xử lý dùng `service_unavailable`. Transport disconnect/auth handshake failure phải được client xử lý riêng, không bảo đảm nhận được result. Không expose exception/stack trace.
+
+Hub không có `SendMessage`, `JoinRoom`, `LeaveRoom` hoặc thao tác lưu business data. REST chịu trách nhiệm ghi dữ liệu và kiểm tra quyền. Client không truyền group name hoặc user ID để subscribe người khác. Ack thành công SubscribeRoom chỉ được trả sau khi thêm group thành công; ack không đại diện cho snapshot lịch sử.
+
+## Server → client
+
+| Event | Payload | Đích | Khi phát |
+| --- | --- | --- | --- |
+| `MessageCreated` | `MessageDto` | `room:{roomId:D}` | Sau commit message mới |
+| `NotificationCreated` | `NotificationDto` | `user:{recipientId:D}` | Sau commit notification mention mới |
+| `NotificationRead` | `{notificationId, readAtUtc}` | `user:{recipientId:D}` | Sau commit thay đổi unread → read |
+
+Server tạo group từ UUID chuẩn lowercase dạng D. User group được tạo từ principal khi connection mở, gồm các tab/thiết bị của user trên instance. Room group chỉ gồm connection đã gọi SubscribeRoom thành công. Người gửi chỉ nhận MessageCreated qua Hub nếu đã subscribe; REST luôn trả MessageDto khi lưu thành công. Gửi retry hoặc đánh dấu notification đã đọc lại không phát thêm event.
+
+Không có event membership/presence ở bản đầu. Phòng mới được owner thêm vào xuất hiện khi client refresh danh sách hoặc đối soát định kỳ. User group không mang nội dung message; không cần subscribe room để nhận notification của chính mình.
+
+## Luồng bình thường
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant R as REST / Application
+    participant D as PostgreSQL
+    participant H as Hub / Api publisher
+    C->>H: Connect JWT; SubscribeRoom(roomId)
+    H->>D: Check current membership
+    H-->>C: Subscription acknowledged
+    C->>R: POST message(content, clientMessageId)
+    R->>D: Lock room, validate, save message + mentions
+    D-->>R: Commit
+    R->>H: Publish MessageCreated DTO
+    H-->>C: MessageCreated
+    R-->>C: MessageDto (REST)
+```
+
+REST response và event có thể đến theo thứ tự bất kỳ, thậm chí event tới trước response. UI reconcile tin optimistic bằng `(roomId, sender.id, clientMessageId)`, khử trùng lặp bản đã lưu bằng message ID/`(roomId, sequence)`, không hiển thị hai tin. Sequence so sánh bằng BigInt hoặc comparator chuỗi số, không ép sang Number.
+
+## Reconnect và catch-up
+
+Client giữ theo phòng một `lastSyncedSequence` đại diện mốc đã đồng bộ, tách biệt với sequence lớn nhất vừa thấy từ event. Không nâng mốc chỉ vì nhận một event lớn hơn: có thể bỏ lỡ tin ở giữa. Group không được tự coi là khôi phục sau reconnect.
+
+1. JWT còn hạn: reconnect theo backoff có giới hạn và jitter. JWT hết hạn: ngừng retry auth, yêu cầu đăng nhập lại.
+2. Tải lại `/rooms/mine`, xóa trạng thái phòng không còn quyền. Với phòng đang mở, đăng ký handler trước rồi gọi SubscribeRoom; buffer event trong lúc đồng bộ.
+3. Sau ack, gọi REST `afterSequence=lastSyncedSequence`. Trang đầu trả mốc `H=highWatermarkSequence`; tải hết các trang tới H bằng cùng `throughSequence=H`, merge/dedup theo sequence. Chỉ nâng mốc đến H sau khi các trang hoàn tất thành công. Nếu lỗi, giữ mốc trước đó hoặc mốc prefix đã xác minh, retry không mất tin.
+4. Merge event buffer và sắp xếp. Event > H không làm bỏ qua khoảng trống; tiếp tục REST catch-up từ H để xác minh khoảng mới. Event <= H bị dedup.
+5. Nếu mở phòng lần đầu, subscribe trước rồi tải trang mới nhất, nhận mốc H làm baseline cho tin tương lai; lịch sử trước trang này được tải riêng bằng beforeSequence khi cuộn lên. Không hiểu baseline này là đã tải toàn bộ lịch sử.
+6. Đồng bộ notification bằng REST từ trang đầu, phân trang và merge theo ID/readAtUtc; không có notification event replay cursor. Đối chiếu cả các notification đang hiển thị để cập nhật read-state giữa nhiều tab.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant H as SignalR
+    participant R as REST
+    C->>H: Reconnect + SubscribeRoom
+    H-->>C: Ack
+    Note over C: Buffer live events
+    C->>R: afterSequence=lastSyncedSequence
+    R-->>C: Page + highWatermarkSequence H
+    loop While hasMore
+        C->>R: afterSequence=next; throughSequence=H
+        R-->>C: Next page
+    end
+    Note over C: Merge/dedup, advance synced watermark to H
+    C->>R: Reconcile events newer than H
+```
+
+Khi phát hiện gap, focus lại tab, mở lại phòng hoặc reconnect, chạy catch-up. Trong lúc màn hình chat đang hoạt động, đối soát REST mỗi 30 giây cho phòng đang mở, danh sách phòng và notification để phục hồi cả trường hợp publish thất bại nhưng connection không rớt. Không chạy nhiều catch-up song song cho cùng phòng; retry có backoff, dừng khi logout/mất quyền. Khoảng 30 giây là lựa chọn thiết kế, không phải SLA. Trong thời gian offline không cam kết notification tức thời.
+
+NotificationRead có thể tới trước NotificationCreated hoặc REST response cũ. Client giữ read-state mới nhất theo ID và không chuyển đã đọc về chưa đọc; REST là nguồn đối soát. Không dùng thứ tự nhận event làm thứ tự nghiệp vụ.
+
+## Leave, unsubscribe và giới hạn
+
+Unsubscribe chỉ tác động connection gọi; membership và notification không thay đổi. Leave qua REST xóa membership rồi gỡ mọi connection của user khỏi group phòng trên instance, theo gate/cleanup trong [kiến trúc](architecture.md). Client ngừng render event của phòng đã rời ngay khi leave thành công; dữ liệu đã tải trước đó không thể thu hồi khỏi thiết bị.
+
+Một backend instance giữ connection registry và group trong memory; restart mất trạng thái này. Không lưu Connection entity. Không hỗ trợ multi-instance/backplane, event replay, global event ordering, durable delivery hoặc exactly-once delivery. Transaction commit và broadcast là hai bước riêng: process có thể chết ở giữa, sự kiện có thể bị bỏ lỡ hoặc đến khác thứ tự sequence do các publisher chạy đồng thời. Message/notification tồn tại trong PostgreSQL để REST phục hồi. Khóa database bảo đảm sequence, không bảo đảm thứ tự mạng.
+
+Không mở rộng sang Redis, broker hoặc outbox ở bản đầu. Các kiểm thử triển khai phải mô phỏng mất event, event trùng/đảo thứ tự, disconnect trong catch-up, token hết hạn và leave từ tab khác.

@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+@layer base {
+  html {
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    background: #0f172a;
+  }
+
+  body {
+    margin: 0;
+    min-width: 320px;
+  }
+}
