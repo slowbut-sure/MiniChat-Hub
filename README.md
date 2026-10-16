@@ -2,7 +2,7 @@
 
 Ứng dụng chat nhóm phục vụ portfolio, thiết kế dùng ASP.NET Core .NET 10,
 PostgreSQL và SignalR cùng React + TypeScript. Repository hiện mới hoàn thành
-bước khởi tạo và có cấu hình CI; chưa có authentication, database hoặc chức năng chat.
+bước khởi tạo, CI và persistence EF Core/PostgreSQL; chưa có endpoint authentication hoặc chat.
 
 ## Yêu cầu môi trường
 
@@ -14,7 +14,8 @@ bước khởi tạo và có cấu hình CI; chưa có authentication, database 
 Nếu dùng nvm hỗ trợ `.nvmrc`, chạy `nvm install` rồi `nvm use` tại root.
 Với nvm-windows, dùng `nvm install 24.21.0` và `nvm use 24.21.0`.
 Kiểm tra bằng `dotnet --version`, `node --version`, `npm --version`.
-Chưa cần Docker/PostgreSQL hoặc secret ở bước này.
+Docker Desktop (Linux containers) cần cho PostgreSQL local và integration tests.
+Thiết lập biến môi trường theo [hướng dẫn persistence](docs/persistence.md); không có secret trong repository.
 
 ## Cấu trúc
 
@@ -29,15 +30,18 @@ backend/
     MiniChat.Infrastructure/
     MiniChat.Api/
   tests/MiniChat.UnitTests/
+  tests/MiniChat.IntegrationTests/
 frontend/
 docs/
 .github/workflows/ci.yml
+compose.yaml
+.env.example
 ```
 
 Project references: Application → Domain; Infrastructure → Application, Domain;
 Api → Application, Infrastructure. Domain/Application không tham chiếu ASP.NET Core,
-SignalR, EF Core hoặc Identity. Application/Infrastructure hiện chỉ có project
-configuration, chưa tạo service hoặc repository giả.
+SignalR, EF Core hoặc Identity. Infrastructure triển khai DbContext/Identity/migrations;
+Application có interface cấp sequence trong transaction, không có GenericRepository/UnitOfWork.
 
 `MiniChat.UnitTests` là project xUnit chung cho Domain/Application. Hiện chỉ Domain
 có logic để kiểm thử: `MessageContent`, bất biến và so sánh theo giá trị. Nó giữ nguyên
@@ -59,6 +63,13 @@ Mở [health endpoint](http://localhost:5080/health/live): `GET /health/live` tr
 HTTP 200, `text/plain`, body `Healthy`. Đây là liveness không cần đăng nhập,
 chỉ xác nhận process API đang chạy, không kiểm tra database/readiness. Dùng HTTP
 localhost cho bước phát triển này; cấu hình HTTPS triển khai sẽ được bổ sung sau.
+
+Trước khi thao tác persistence, làm theo [PostgreSQL local và migration](docs/persistence.md).
+API không tự migrate khi khởi động. Unit tests riêng (không cần Docker):
+
+```sh
+dotnet test backend/tests/MiniChat.UnitTests
+```
 
 ## Chạy frontend
 
@@ -84,10 +95,11 @@ Vitest dùng jsdom + React Testing Library; đây không phải kiểm thử tr�
 [Workflow CI](.github/workflows/ci.yml) chạy trên mỗi `push` và `pull_request`,
 gồm hai job độc lập trên Ubuntu 24.04. Workflow chỉ cấp `contents: read`, không lưu
 Git credentials sau checkout; các action được pin bằng commit SHA của release.
-Không có PostgreSQL service hoặc deploy job và không bỏ qua lỗi build/test.
+Không có PostgreSQL service khai báo riêng hoặc deploy job; không bỏ qua lỗi build/test.
+Integration tests dùng Testcontainers khởi chạy PostgreSQL trên Docker của runner.
 
 Backend cài SDK từ `global.json`, restore locked dependencies, build Release,
-chạy unit test và xuất TRX. Nếu bước test đã chạy, workflow upload kết quả kể cả
+chạy unit/integration tests và xuất TRX. Nếu bước test đã chạy, workflow upload kết quả kể cả
 khi test thất bại; artifact `backend-test-results` được giữ 7 ngày, tải tại trang
 run trong tab Actions. Nếu restore/build thất bại trước bước test thì không có
 test results để upload. Thiếu file TRX sau khi chạy test cũng được báo lỗi.
@@ -122,8 +134,9 @@ Kết quả chạy local không thay thế kết quả run thực tế trên Git
 
 - Nullable reference types và implicit usings bật chung trong `backend/Directory.Build.props`.
 - NuGet dùng Central Package Management trong `backend/Directory.Packages.props`;
-  pin version và lưu `packages.lock.json` cho từng project. Chỉ cài package test
-  đang dùng; API dùng health checks sẵn trong ASP.NET Core shared framework.
+  pin version và lưu `packages.lock.json` cho từng project. EF/Identity 10.0.13,
+  Npgsql EF provider 10.0.3, Testcontainers 4.16.0; dotnet-ef 10.0.13 được khóa
+  trong `.config/dotnet-tools.json`. API dùng health checks của shared framework.
 - Frontend pin version chính xác, lưu `package-lock.json`; dùng `npm ci` để cài lại.
 - TypeScript 6 được chọn vì tương thích với peer dependency của typescript-eslint
   đã pin; không tự nâng major khi cài lại. Node types theo major 24.
@@ -143,7 +156,9 @@ chứa placeholder khi cần cấu hình ở bước sau. Không log token, pass
 - [Quyền](docs/permissions.md)
 - [REST contracts](docs/api-contracts.md)
 - [Realtime contracts](docs/realtime-contracts.md)
+- [Persistence và PostgreSQL local](docs/persistence.md)
 
 Các tài liệu mô tả đích thiết kế, không phải danh sách tính năng đã hoàn thành.
-PostgreSQL/EF Core, Identity/JWT, phòng chat, SignalR, notification, Docker Compose,
-Testcontainers và Playwright sẽ được thực hiện theo các prompt sau.
+Persistence, Identity store, Docker Compose và PostgreSQL Testcontainers đã có.
+Endpoint Identity/JWT, nghiệp vụ phòng chat/gửi tin/notification, SignalR và Playwright
+sẽ được thực hiện theo các prompt sau.

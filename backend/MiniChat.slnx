@@ -6,6 +6,7 @@
     <Project Path="src/MiniChat.Api/MiniChat.Api.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/MiniChat.IntegrationTests/MiniChat.IntegrationTests.csproj" />
     <Project Path="tests/MiniChat.UnitTests/MiniChat.UnitTests.csproj" />
   </Folder>
 </Solution>

@@ -45,7 +45,7 @@ Ví dụ payload gửi tin (các UUID chỉ minh họa định dạng hợp đ�
 }
 ```
 
-Client tạo UUID mới cho một lần gửi mới và giữ cùng UUID/content khi retry do timeout, mất mạng hoặc kết quả chưa rõ. Khóa idempotency có phạm vi `(roomId, callerId, clientMessageId)`, giữ suốt vòng đời message. Retry vẫn phải thỏa quyền membership hiện tại; khác content trả `409 idempotency_conflict`. Notification và broadcast không được tạo lại trên retry đã lưu.
+Client tạo UUID mới cho một lần gửi mới và giữ cùng UUID/content khi retry do timeout, mất mạng hoặc kết quả chưa rõ. Khóa idempotency có phạm vi `(callerId, clientMessageId)` trên tất cả phòng, giữ suốt vòng đời message. Retry vẫn phải thỏa quyền membership hiện tại; khác roomId hoặc content trả `409 idempotency_conflict`. Notification và broadcast không được tạo lại trên retry đã lưu.
 
 ## Cursor danh sách
 

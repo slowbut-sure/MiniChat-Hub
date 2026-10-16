@@ -44,7 +44,7 @@ Mũi tên giữa project thể hiện dependency; đường tới database/clien
 
 FK nối room, user và message tương ứng. Không có chức năng xóa user/room/message, không cần cascade xóa nội dung trong bản đầu. Message tham chiếu sender user, không FK tới RoomMember để lịch sử vẫn tồn tại khi sender rời phòng. Notifications giữ lại sau khi người nhận rời phòng nhưng không cấp quyền đọc message.
 
-Unique index: Message `(RoomId, Sequence)`; Message `(RoomId, SenderId, ClientMessageId)`; Notification `(RecipientId, MessageId, Type)`. Index phục vụ truy vấn: RoomMember `(UserId, RoomId)`, Notification `(RecipientId, CreatedAtUtc, Id)` và phân loại đã đọc khi cần. Unique index sequence cũng phục vụ lịch sử phòng.
+Unique index: Message `(RoomId, Sequence)`; Message `(SenderId, ClientMessageId)`; Notification `(RecipientId, MessageId, Type)`. Index phục vụ truy vấn: RoomMember `(UserId, RoomId)`, Notification `(RecipientId, CreatedAtUtc DESC, Id DESC)`. Unique index sequence cũng phục vụ lịch sử phòng. ClientMessageId có phạm vi toàn bộ các phòng của một sender; đổi phòng với cùng khóa là conflict, không phải message mới.
 
 ```mermaid
 erDiagram
@@ -64,7 +64,7 @@ Không lưu entity Connection trong database. Connection/group/subscription ch�
 
 1. Api xác thực JWT, Application validate request.
 2. Infrastructure mở transaction PostgreSQL ở mức Read Committed và khóa hàng ChatRoom theo ID bằng `SELECT ... FOR UPDATE` có parameter. Nếu không có phòng hoặc caller không là thành viên thì trả lỗi theo [quyền](permissions.md).
-3. Sau khi giữ khóa, kiểm tra membership hiện tại và tìm message theo `(RoomId, SenderId, ClientMessageId)`. Nếu đã có và content giống chính xác: trả message cũ, không tăng counter, không tạo notification, không broadcast lại. Content khác trả `409 idempotency_conflict`.
+3. Sau khi giữ khóa, kiểm tra membership hiện tại và tìm message theo `(SenderId, ClientMessageId)`. Nếu đã có, RoomId và content đều giống chính xác: trả message cũ, không tăng counter, không tạo notification, không broadcast lại. RoomId hoặc content khác trả `409 idempotency_conflict`. Hai request đồng thời ở hai phòng khác nhau vẫn bị unique index này phân xử: transaction thua phải rollback cả counter và dữ liệu, rồi dùng context/transaction mới để tra cứu khóa; không trả nội dung của phòng caller không còn quyền.
 4. Cấp số bằng `UPDATE ChatRooms SET LastMessageSequence = LastMessageSequence + 1 ... RETURNING LastMessageSequence` trong cùng transaction. Không dùng `MAX(sequence) + 1`. Counter overflow làm thất bại toàn transaction.
 5. Lưu Message và các Notification cho người được mention đang là thành viên; lấy timestamp UTC phía server. Unique constraints là lớp bảo vệ cuối.
 6. Commit trước khi gọi publisher. Phát `MessageCreated`, sau đó `NotificationCreated` cho từng người nhận. Gửi lỗi trước commit không phát event.
