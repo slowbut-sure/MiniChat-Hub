@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MiniChat.Application.Persistence;
+using MiniChat.Application.Authentication;
 using MiniChat.Infrastructure.Identity;
 using MiniChat.Infrastructure.Persistence;
 
@@ -16,8 +17,17 @@ public static class DependencyInjection
         services.AddIdentityCore<ApplicationUser>(options =>
         {
             options.User.AllowedUserNameCharacters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_";
-        }).AddEntityFrameworkStores<MiniChatDbContext>();
+            options.Password.RequiredLength = 12;
+            options.Password.RequireDigit = true;
+            options.Password.RequireLowercase = false;
+            options.Password.RequireUppercase = false;
+            options.Password.RequireNonAlphanumeric = false;
+        }).AddEntityFrameworkStores<MiniChatDbContext>().AddPasswordValidator<AccountPasswordValidator>();
         services.AddScoped<IRoomSequenceAllocator, PostgresRoomSequenceAllocator>();
+        services.AddSingleton(TimeProvider.System);
+        services.AddScoped<IIdentityAccounts, IdentityAccounts>();
+        services.AddScoped<IAccessTokenIssuer, JwtTokenIssuer>();
+        services.AddScoped<AuthenticationService>();
         return services;
     }
 }

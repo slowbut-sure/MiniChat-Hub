@@ -11,6 +11,7 @@ public sealed class ApiFactory(string connectionString, string environment = "Pr
     IDictionary<string, string?>? settings = null) : WebApplicationFactory<Program>
 {
     public TestLogProvider Logs { get; } = new();
+    public string SigningKeyBase64 { get; } = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -19,7 +20,11 @@ public sealed class ApiFactory(string connectionString, string environment = "Pr
         {
             var values = new Dictionary<string, string?>
             {
-                ["ConnectionStrings:MiniChat"] = connectionString
+                ["ConnectionStrings:MiniChat"] = connectionString,
+                ["Jwt:Issuer"] = "minichat-tests",
+                ["Jwt:Audience"] = "minichat-tests-client",
+                ["Jwt:SigningKeyBase64"] = SigningKeyBase64,
+                ["Jwt:LifetimeMinutes"] = "15"
             };
             if (settings is not null)
                 foreach (var pair in settings) values[pair.Key] = pair.Value;

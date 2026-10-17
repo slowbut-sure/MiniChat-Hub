@@ -1,14 +1,14 @@
 # Hợp đồng REST dự kiến
 
-Base path `/api/v1`. Đây là hợp đồng thiết kế, chưa có endpoint được triển khai. JSON camelCase, ID UUID, timestamp ISO 8601 UTC (`2026-10-15T10:00:00.000Z`), sequence chuỗi thập phân. Tất cả endpoint trừ register/login dùng `Authorization: Bearer <accessToken>`.
+Auth đã triển khai tại `/api/auth`, xem [auth.md](auth.md). Các endpoint phòng/tin nhắn/notification vẫn là thiết kế với base path `/api/v1`. JSON camelCase, ID UUID, timestamp ISO 8601 UTC, sequence chuỗi thập phân. Endpoint cần xác thực dùng `Authorization: Bearer <accessToken>`.
 
 ## Endpoint
 
 | Method | Path | Input | Thành công / output |
 | --- | --- | --- | --- |
-| POST | `/auth/register` | `{username, password}` | `201 UserDto`; chưa cấp token |
-| POST | `/auth/login` | `{username, password}` | `200 {accessToken, tokenType: "Bearer", expiresAtUtc, user: UserDto}` |
-| GET | `/users/me` | — | `200 UserDto` |
+| POST | `/api/auth/register` (absolute) | `{username, password}` | `201 UserDto`; chưa cấp token |
+| POST | `/api/auth/login` (absolute) | `{username, password}` | `200 {accessToken, tokenType: "Bearer", expiresAtUtc, user: UserDto}` |
+| GET | `/api/auth/me` (absolute) | — | `200 UserDto` |
 | POST | `/rooms` | `{name, description?, visibility: "public" hoặc "private"}` | `201 RoomDto`; Location `/api/v1/rooms/{id}` |
 | GET | `/rooms/public` | `cursor?, limit?` | `200 CursorPage<RoomDto>` |
 | GET | `/rooms/mine` | `cursor?, limit?` | `200 CursorPage<RoomDto>` |

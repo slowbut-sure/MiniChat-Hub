@@ -2,7 +2,7 @@
 
 Ứng dụng chat nhóm phục vụ portfolio, thiết kế dùng ASP.NET Core .NET 10,
 PostgreSQL và SignalR cùng React + TypeScript. Repository hiện mới hoàn thành
-bước khởi tạo, CI, persistence EF Core/PostgreSQL và nền tảng API; chưa có endpoint authentication hoặc chat.
+bước khởi tạo, CI, persistence EF Core/PostgreSQL, nền tảng API và Identity/JWT authentication; chưa có chức năng chat.
 
 ## Yêu cầu môi trường
 
@@ -51,6 +51,9 @@ chiếm hai code units. Chưa có Application use case nên chưa có test Appli
 ## Chạy backend
 
 Từ root repository:
+
+Cấp JWT key theo [hướng dẫn auth](docs/auth.md) trước khi chạy API. Không có
+signing key mặc định; thiếu key sẽ làm startup thất bại. Test tự tạo key ngẫu nhiên.
 
 ```sh
 dotnet restore backend/MiniChat.slnx --locked-mode
@@ -167,8 +170,9 @@ chứa placeholder khi cần cấu hình ở bước sau. Không log token, pass
 - [Realtime contracts](docs/realtime-contracts.md)
 - [Persistence và PostgreSQL local](docs/persistence.md)
 - [Nền tảng API và cấu hình môi trường](docs/api-foundation.md)
+- [Identity/JWT authentication](docs/auth.md)
 
 Các tài liệu mô tả đích thiết kế, không phải danh sách tính năng đã hoàn thành.
 Persistence, Identity store, Docker Compose và PostgreSQL Testcontainers đã có.
-Endpoint Identity/JWT, nghiệp vụ phòng chat/gửi tin/notification, SignalR và Playwright
+Nghiệp vụ phòng chat/gửi tin/notification, SignalR và Playwright
 sẽ được thực hiện theo các prompt sau.

@@ -21,6 +21,13 @@ internal static class ApiProblems
             _ => ("internal_error", "Unexpected error", "An unexpected error occurred.")
         };
         problem.Status = status;
+        if (problem.Extensions.TryGetValue("code", out var supplied))
+        {
+            if (status == 409 && supplied is "username_taken")
+                (code, title, detail) = ("username_taken", "Username unavailable", "This username is already registered.");
+            if (status == 401 && supplied is "invalid_credentials")
+                (code, title, detail) = ("invalid_credentials", "Invalid credentials", "The username or password is incorrect.");
+        }
         problem.Type = "about:blank";
         problem.Title = title;
         problem.Detail = detail;

@@ -2,8 +2,8 @@
 
 Đã triển khai EF Core 10 + Npgsql + PostgreSQL, một DbContext chung cho Identity và
 chat, migration `InitialPersistence`, mapping entity và bộ cấp sequence.
-Chưa có endpoint đăng ký/gửi tin, kiểm tra membership cho API, retry use case hoặc
-publisher SignalR. Không tự migrate khi API khởi động, kể cả Development.
+Auth endpoints đã có theo [auth.md](auth.md). Chưa có endpoint gửi tin, kiểm tra
+membership, retry use case hoặc publisher SignalR. Không tự migrate khi API khởi động.
 
 ## Ranh giới
 
@@ -47,7 +47,7 @@ Tạo/đổi username qua `UserManager<ApplicationUser>`, dùng normalizer mặc
 `UpperInvariantLookupNormalizer` của Identity. Không tự uppercase username tại
 Controller. Database kiểm tra username ASCII 3–32 ký tự và normalized name tương
 ứng, unique index ngăn trùng kể cả khác hoa thường. Authentication/password policy
-và JWT chưa được triển khai trong bước persistence này.
+và JWT được mô tả trong [auth.md](auth.md).
 
 DateTime nghiệp vụ phải có Kind=Utc; constructor từ chối Local/Unspecified.
 Mapping là `timestamp with time zone`; Npgsql từ chối ghi DateTime không UTC.
@@ -106,6 +106,7 @@ volume tại `/var/lib/postgresql`. Nếu cổng 5432 bận, sửa POSTGRES_PORT
 POSTGRES_USER/PASSWORD chỉ khởi tạo cluster mới; đổi .env không đổi password trong
 volume đã tồn tại.
 
+API cần thêm JWT key theo [auth.md](auth.md); EF migration tools không cần JWT.
 API và EF tools không tự đọc .env. Nạp các biến từ file mẫu dạng key=value vào
 terminal PowerShell hiện tại (không thêm quote hoặc dòng nhiều dòng vào file):
 

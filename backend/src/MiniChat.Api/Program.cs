@@ -14,6 +14,7 @@ builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
 builder.Services.AddHealthChecks().AddCheck<DatabaseReadinessCheck>(
     "database", tags: ["ready"], timeout: TimeSpan.FromSeconds(5));
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddJwtAuthentication();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddSingleton<IProblemDetailsWriter, ApiProblemWriter>();
 builder.Services.AddProblemDetails();
@@ -34,7 +35,7 @@ builder.Services.AddControllers(options => options.Filters.Add<ProblemDetailsRes
             return new BadRequestObjectResult(problem);
         };
     });
-builder.Services.AddOpenApi();
+builder.Services.AddAuthOpenApi();
 builder.Services.AddOptions<CorsSettings>().BindConfiguration("Cors")
     .Validate(settings => settings.IsValid(), "CORS origins must be exact HTTP(S) origins without paths or wildcards.")
     .ValidateOnStart();
@@ -63,6 +64,8 @@ app.UseRouting();
 app.UseCors();
 app.UseStatusCodePages(context =>
     ApiProblems.WriteAsync(context.HttpContext, context.HttpContext.Response.StatusCode, context.HttpContext.RequestAborted));
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapControllers();
 if (app.Environment.IsDevelopment() && app.Configuration.GetValue<bool>("OpenApi:Enabled"))
 {

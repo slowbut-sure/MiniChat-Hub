@@ -1,6 +1,6 @@
 # Nền tảng API
 
-Đã triển khai hạ tầng HTTP, chưa triển khai endpoint authentication/chat hoặc JWT.
+Đã triển khai hạ tầng HTTP và [Identity/JWT authentication](auth.md); chưa triển khai chat.
 Các endpoint hiện tại:
 
 | Endpoint | Kết quả | Môi trường |
@@ -34,8 +34,8 @@ hoặc password. Test probes chỉ ở assembly test, không tồn tại trong A
 | 500 | internal_error | Exception không dự kiến |
 | 503 | service_unavailable | Readiness thất bại |
 
-405 và 415 cũng có ProblemDetails. Chưa có JWT hoặc endpoint private nên test
-401/403 kiểm tra format HTTP, không thay cho kiểm thử authorization sau này.
+405 và 415 cũng có ProblemDetails. JWT bảo vệ /api/auth/me; test 403 bằng probe
+kiểm tra format HTTP, không thay cho kiểm thử quyền tài nguyên chat sau này.
 Middleware không biến mọi lỗi quyền thành 404; quyết định 403/404 thuộc use case
 theo [permissions](permissions.md). Mapping exception chỉ xử lý lỗi kỹ thuật,
 không đoán entity, membership hay nghiệp vụ từ nội dung exception.
@@ -108,7 +108,7 @@ bước triển khai; local hiện dùng HTTP. Không tự tin cậy forwarded h
 
 ## Chạy và kiểm thử
 
-Thiết lập PostgreSQL/migration theo persistence.md, chạy API:
+Thiết lập PostgreSQL/migration theo persistence.md và cấp JWT key theo [auth.md](auth.md), chạy API:
 
 ```sh
 dotnet run --project backend/src/MiniChat.Api --launch-profile http
