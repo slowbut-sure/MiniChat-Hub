@@ -1,6 +1,6 @@
 # Hợp đồng REST dự kiến
 
-Auth đã triển khai tại `/api/auth`, xem [auth.md](auth.md). Các endpoint phòng/tin nhắn/notification vẫn là thiết kế với base path `/api/v1`. JSON camelCase, ID UUID, timestamp ISO 8601 UTC, sequence chuỗi thập phân. Endpoint cần xác thực dùng `Authorization: Bearer <accessToken>`.
+Auth đã triển khai tại `/api/auth`, xem [auth.md](auth.md). Phòng đã triển khai tại `/api/rooms`, xem [rooms.md](rooms.md). Tin nhắn/notification vẫn là thiết kế với base path `/api/v1`. JSON camelCase, ID UUID, timestamp ISO 8601 UTC, sequence chuỗi thập phân. Endpoint cần xác thực dùng `Authorization: Bearer <accessToken>`.
 
 ## Endpoint
 
@@ -9,13 +9,14 @@ Auth đã triển khai tại `/api/auth`, xem [auth.md](auth.md). Các endpoint 
 | POST | `/api/auth/register` (absolute) | `{username, password}` | `201 UserDto`; chưa cấp token |
 | POST | `/api/auth/login` (absolute) | `{username, password}` | `200 {accessToken, tokenType: "Bearer", expiresAtUtc, user: UserDto}` |
 | GET | `/api/auth/me` (absolute) | — | `200 UserDto` |
-| POST | `/rooms` | `{name, description?, visibility: "public" hoặc "private"}` | `201 RoomDto`; Location `/api/v1/rooms/{id}` |
-| GET | `/rooms/public` | `cursor?, limit?` | `200 CursorPage<RoomDto>` |
-| GET | `/rooms/mine` | `cursor?, limit?` | `200 CursorPage<RoomDto>` |
-| GET | `/rooms/{roomId}` | — | `200 RoomDto`; metadata theo quyền |
-| POST | `/rooms/{roomId}/join` | Không body | `204`; chỉ public, idempotent |
-| POST | `/rooms/{roomId}/members` | `{username}` | `204`; owner của private, idempotent |
-| DELETE | `/rooms/{roomId}/members/me` | — | `204`; leave, owner bị chặn |
+| POST | `/api/rooms` | `{name, description?, visibility: "public" hoặc "private"}` | `201 RoomDto`; Location `/api/rooms/{id}` |
+| GET | `/api/rooms/public` | `cursor?, limit?` | `200 CursorPage<RoomDto>` |
+| GET | `/api/rooms/mine` | `cursor?, limit?` | `200 CursorPage<RoomDto>` |
+| GET | `/api/rooms/{roomId}` | — | `200 RoomDto`; chỉ member |
+| POST | `/api/rooms/{roomId}/join` | Không body | `204`; chỉ public, idempotent |
+| POST | `/api/rooms/{roomId}/members` | `{username}` | `204`; owner của private, idempotent |
+| DELETE | `/api/rooms/{roomId}/membership` | — | `204`; leave, owner bị chặn |
+| GET | `/api/rooms/{roomId}/members` | `cursor?, limit?` | `200 CursorPage<MemberDto>`; chỉ member |
 | POST | `/rooms/{roomId}/messages` | `{content, clientMessageId}` | `201 MessageDto`; retry trả `200 MessageDto` cũ |
 | GET | `/rooms/{roomId}/messages` | `beforeSequence?` hoặc `afterSequence?`, `throughSequence?`, `limit?` | `200 MessagePage` |
 | GET | `/notifications` | `cursor?, limit?, unreadOnly?` | `200 CursorPage<NotificationDto>` |

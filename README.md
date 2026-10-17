@@ -2,7 +2,7 @@
 
 Ứng dụng chat nhóm phục vụ portfolio, thiết kế dùng ASP.NET Core .NET 10,
 PostgreSQL và SignalR cùng React + TypeScript. Repository hiện mới hoàn thành
-bước khởi tạo, CI, persistence EF Core/PostgreSQL, nền tảng API và Identity/JWT authentication; chưa có chức năng chat.
+bước khởi tạo, CI, persistence EF Core/PostgreSQL, nền tảng API, Identity/JWT authentication và quản lý phòng; chưa có chức năng chat.
 
 ## Yêu cầu môi trường
 
@@ -46,7 +46,7 @@ Application có interface cấp sequence trong transaction, không có GenericRe
 `MiniChat.UnitTests` là project xUnit chung cho Domain/Application. Hiện chỉ Domain
 có logic để kiểm thử: `MessageContent`, bất biến và so sánh theo giá trị. Nó giữ nguyên
 plain text, từ chối null/whitespace, tối đa 2.000 UTF-16 code units; emoji ngoài BMP
-chiếm hai code units. Chưa có Application use case nên chưa có test Application.
+chiếm hai code units. Use case phòng được kiểm tra qua integration test PostgreSQL; xem [hướng dẫn phòng](docs/rooms.md).
 
 ## Chạy backend
 
@@ -174,5 +174,5 @@ chứa placeholder khi cần cấu hình ở bước sau. Không log token, pass
 
 Các tài liệu mô tả đích thiết kế, không phải danh sách tính năng đã hoàn thành.
 Persistence, Identity store, Docker Compose và PostgreSQL Testcontainers đã có.
-Nghiệp vụ phòng chat/gửi tin/notification, SignalR và Playwright
+Gửi tin/notification, SignalR và Playwright
 sẽ được thực hiện theo các prompt sau.

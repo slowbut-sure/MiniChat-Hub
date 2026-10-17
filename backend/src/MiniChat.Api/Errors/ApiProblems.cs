@@ -5,6 +5,20 @@ namespace MiniChat.Api.Errors;
 
 internal static class ApiProblems
 {
+    internal static readonly IReadOnlyDictionary<string, (int Status, string Detail)> RoomErrors =
+        new Dictionary<string, (int, string)>
+        {
+            ["room_not_found"] = (404, "The requested room was not found."),
+            ["user_not_found"] = (404, "The requested user was not found."),
+            ["membership_required"] = (403, "Room membership is required."),
+            ["owner_required"] = (403, "Room ownership is required."),
+            ["private_join_forbidden"] = (403, "Private rooms require an invitation from the owner."),
+            ["private_room_required"] = (409, "Members can only be added to private rooms."),
+            ["owner_cannot_leave"] = (409, "The owner cannot leave the room."),
+            ["invalid_cursor"] = (400, "The pagination cursor is invalid."),
+            ["validation_failed"] = (400, "One or more request values are invalid."),
+            ["unauthorized"] = (401, "Authentication is required.")
+        };
     public static void Prepare(HttpContext context, ProblemDetails problem)
     {
         var status = problem.Status ?? context.Response.StatusCode;
@@ -23,6 +37,8 @@ internal static class ApiProblems
         problem.Status = status;
         if (problem.Extensions.TryGetValue("code", out var supplied))
         {
+            if (supplied is string roomCode && RoomErrors.TryGetValue(roomCode, out var roomError) && status == roomError.Status)
+                (code, detail) = (roomCode, roomError.Detail);
             if (status == 409 && supplied is "username_taken")
                 (code, title, detail) = ("username_taken", "Username unavailable", "This username is already registered.");
             if (status == 401 && supplied is "invalid_credentials")

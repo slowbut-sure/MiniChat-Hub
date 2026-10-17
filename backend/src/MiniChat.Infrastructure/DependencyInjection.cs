@@ -28,6 +28,8 @@ public static class DependencyInjection
         services.AddScoped<IIdentityAccounts, IdentityAccounts>();
         services.AddScoped<IAccessTokenIssuer, JwtTokenIssuer>();
         services.AddScoped<AuthenticationService>();
+        services.AddScoped<MiniChat.Application.Rooms.IRoomStore, RoomStore>();
+        services.AddScoped<MiniChat.Application.Rooms.RoomService>();
         return services;
     }
 }

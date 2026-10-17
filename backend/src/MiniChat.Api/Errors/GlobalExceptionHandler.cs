@@ -8,6 +8,17 @@ internal sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> log
 {
     public async ValueTask<bool> TryHandleAsync(HttpContext context, Exception exception, CancellationToken cancellationToken)
     {
+        if (exception is MiniChat.Application.Rooms.RoomFailure failure
+            && ApiProblems.RoomErrors.TryGetValue(failure.Code, out var error))
+        {
+            var problem = new Microsoft.AspNetCore.Mvc.ProblemDetails { Status = error.Status };
+            problem.Extensions["code"] = failure.Code;
+            ApiProblems.Prepare(context, problem);
+            context.Response.StatusCode = error.Status;
+            await context.Response.WriteAsJsonAsync(problem, options: null,
+                contentType: "application/problem+json", cancellationToken: cancellationToken);
+            return true;
+        }
         var status = exception switch
         {
             BadHttpRequestException badRequest => badRequest.StatusCode,
