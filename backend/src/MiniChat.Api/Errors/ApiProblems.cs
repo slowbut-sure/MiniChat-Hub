@@ -5,9 +5,10 @@ namespace MiniChat.Api.Errors;
 
 internal static class ApiProblems
 {
-    internal static readonly IReadOnlyDictionary<string, (int Status, string Detail)> RoomErrors =
+    internal static readonly IReadOnlyDictionary<string, (int Status, string Detail)> BusinessErrors =
         new Dictionary<string, (int, string)>
         {
+            ["idempotency_conflict"] = (409, "This client message identifier was already used for a different payload."),
             ["room_not_found"] = (404, "The requested room was not found."),
             ["user_not_found"] = (404, "The requested user was not found."),
             ["membership_required"] = (403, "Room membership is required."),
@@ -37,7 +38,7 @@ internal static class ApiProblems
         problem.Status = status;
         if (problem.Extensions.TryGetValue("code", out var supplied))
         {
-            if (supplied is string roomCode && RoomErrors.TryGetValue(roomCode, out var roomError) && status == roomError.Status)
+            if (supplied is string roomCode && BusinessErrors.TryGetValue(roomCode, out var roomError) && status == roomError.Status)
                 (code, detail) = (roomCode, roomError.Detail);
             if (status == 409 && supplied is "username_taken")
                 (code, title, detail) = ("username_taken", "Username unavailable", "This username is already registered.");

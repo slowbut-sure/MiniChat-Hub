@@ -19,6 +19,18 @@ internal static class JwtConfiguration
                 var jwt = settings.Value;
                 options.MapInboundClaims = false;
                 options.IncludeErrorDetails = false;
+                options.Events = new JwtBearerEvents
+                {
+                    OnMessageReceived = context =>
+                    {
+                        // Browser WebSocket/SSE APIs cannot set Authorization. Never accept this on REST,
+                        // negotiate, or lookalike prefixes such as /hubs/chat-other.
+                        if (context.Request.Path == "/hubs/chat" && !context.Request.Headers.ContainsKey("Authorization")
+                            && context.Request.Query.TryGetValue("access_token", out var token) && token.Count == 1)
+                            context.Token = token[0];
+                        return Task.CompletedTask;
+                    }
+                };
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true, ValidIssuer = jwt.Issuer,

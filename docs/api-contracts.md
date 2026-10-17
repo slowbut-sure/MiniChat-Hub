@@ -1,6 +1,6 @@
 # Hợp đồng REST dự kiến
 
-Auth đã triển khai tại `/api/auth`, xem [auth.md](auth.md). Phòng đã triển khai tại `/api/rooms`, xem [rooms.md](rooms.md). Tin nhắn/notification vẫn là thiết kế với base path `/api/v1`. JSON camelCase, ID UUID, timestamp ISO 8601 UTC, sequence chuỗi thập phân. Endpoint cần xác thực dùng `Authorization: Bearer <accessToken>`.
+Auth đã triển khai tại `/api/auth`, xem [auth.md](auth.md). Phòng đã triển khai tại `/api/rooms`, xem [rooms.md](rooms.md). Tin nhắn REST đã triển khai, xem [messages.md](messages.md). Notification vẫn là thiết kế với base path `/api/v1`. JSON camelCase, ID UUID, timestamp ISO 8601 UTC, sequence chuỗi thập phân. Endpoint cần xác thực dùng `Authorization: Bearer <accessToken>`.
 
 ## Endpoint
 
@@ -17,8 +17,8 @@ Auth đã triển khai tại `/api/auth`, xem [auth.md](auth.md). Phòng đã tr
 | POST | `/api/rooms/{roomId}/members` | `{username}` | `204`; owner của private, idempotent |
 | DELETE | `/api/rooms/{roomId}/membership` | — | `204`; leave, owner bị chặn |
 | GET | `/api/rooms/{roomId}/members` | `cursor?, limit?` | `200 CursorPage<MemberDto>`; chỉ member |
-| POST | `/rooms/{roomId}/messages` | `{content, clientMessageId}` | `201 MessageDto`; retry trả `200 MessageDto` cũ |
-| GET | `/rooms/{roomId}/messages` | `beforeSequence?` hoặc `afterSequence?`, `throughSequence?`, `limit?` | `200 MessagePage` |
+| POST | `/api/rooms/{roomId}/messages` | `{content, clientMessageId}` | `201 MessageDto`; retry trả `200 MessageDto` cũ |
+| GET | `/api/rooms/{roomId}/messages` | `beforeSequence?` hoặc `afterSequence?`, `throughSequence?`, `limit?` | `200 MessagePage` |
 | GET | `/notifications` | `cursor?, limit?, unreadOnly?` | `200 CursorPage<NotificationDto>` |
 | PUT | `/notifications/{notificationId}/read` | Không body | `200 NotificationDto`; idempotent, giữ thời điểm đọc đầu tiên |
 
@@ -76,7 +76,7 @@ Lỗi REST trả `application/problem+json`, gồm `type`, `title`, `status`, `d
   "title": "Membership required",
   "status": 403,
   "detail": "Join this public room before accessing messages.",
-  "instance": "/api/v1/rooms/7e441319-38d4-4e79-8d0d-2c233d912227/messages",
+  "instance": "/api/rooms/7e441319-38d4-4e79-8d0d-2c233d912227/messages",
   "code": "membership_required",
   "traceId": "w3c-trace-id",
   "correlationId": "request-correlation-id"

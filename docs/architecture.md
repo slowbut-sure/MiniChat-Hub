@@ -62,16 +62,9 @@ Không lưu entity Connection trong database. Connection/group/subscription ch�
 
 ## Transaction gửi tin và cấp sequence
 
-1. Api xác thực JWT, Application validate request.
-2. Infrastructure mở transaction PostgreSQL ở mức Read Committed và khóa hàng ChatRoom theo ID bằng `SELECT ... FOR UPDATE` có parameter. Nếu không có phòng hoặc caller không là thành viên thì trả lỗi theo [quyền](permissions.md).
-3. Sau khi giữ khóa, kiểm tra membership hiện tại và tìm message theo `(SenderId, ClientMessageId)`. Nếu đã có, RoomId và content đều giống chính xác: trả message cũ, không tăng counter, không tạo notification, không broadcast lại. RoomId hoặc content khác trả `409 idempotency_conflict`. Hai request đồng thời ở hai phòng khác nhau vẫn bị unique index này phân xử: transaction thua phải rollback cả counter và dữ liệu, rồi dùng context/transaction mới để tra cứu khóa; không trả nội dung của phòng caller không còn quyền.
-4. Cấp số bằng `UPDATE ChatRooms SET LastMessageSequence = LastMessageSequence + 1 ... RETURNING LastMessageSequence` trong cùng transaction. Không dùng `MAX(sequence) + 1`. Counter overflow làm thất bại toàn transaction.
-5. Lưu Message và các Notification cho người được mention đang là thành viên; lấy timestamp UTC phía server. Unique constraints là lớp bảo vệ cuối.
-6. Commit trước khi gọi publisher. Phát `MessageCreated`, sau đó `NotificationCreated` cho từng người nhận. Gửi lỗi trước commit không phát event.
+Triển khai hiện tại theo [messages](messages.md): READ COMMITTED, khóa RoomMember FOR SHARE để phối hợp send/leave, kiểm tra quyền, tạo savepoint, UPDATE counter RETURNING, INSERT ON CONFLICT dựa trên unique constraint. Duplicate rollback về savepoint để hoàn tác counter, đọc bản ghi thắng và so sánh payload. Không có bước pre-check thay cho constraint. Counter row lock giữ đến commit bảo đảm thứ tự sequence theo commit trong phòng.
 
-Mọi thay đổi membership (join/add/leave) cũng khóa hàng phòng trước khi đọc/sửa membership; thứ tự khóa luôn room trước, các row phụ sau. Nhờ đó leave và send có thứ tự rõ ràng, mention dùng snapshot membership trong transaction. Khóa giữ ngắn, không gọi SignalR hoặc dịch vụ ngoài khi đang giữ transaction database.
-
-Nếu transaction rollback, cả counter/message/notification rollback. Request song song cùng phòng được tuần tự hóa tại counter; phòng khác có thể ghi độc lập. Retry xử lý deadlock/lỗi tạm thời phải retry toàn transaction với cùng `clientMessageId`, có giới hạn. Index unique vẫn bắt buộc.
+Sau commit, Application gọi IMessageEvents nếu message mới; Api adapter dùng IHubContext và xử lý lỗi publish an toàn, không đổi kết quả lưu REST. Notification/mention chưa triển khai.
 
 ```mermaid
 sequenceDiagram
@@ -82,11 +75,11 @@ sequenceDiagram
     participant P as Api publisher / IHubContext
     C->>A: POST message + clientMessageId
     A->>U: SendMessage(caller, request)
-    U->>D: BEGIN; lock room; check member/idempotency
-    U->>D: increment counter; insert message + notifications
+    U->>D: BEGIN; lock membership; check permission
+    U->>D: savepoint; increment counter; INSERT ON CONFLICT
     D-->>U: COMMIT
     U->>P: Publish DTOs after commit
-    P-->>C: MessageCreated / NotificationCreated
+    P-->>C: MessageCreated (new message only)
     U-->>A: MessageDto
     A-->>C: 201 (or 200 for retry)
 ```
@@ -95,9 +88,9 @@ Post-commit publish thất bại không rollback dữ liệu và không đổi k
 
 ## Subscription và rời phòng
 
-Api giữ registry thread-safe trong memory: user → connections, room → subscriptions. Server tự xây group `room:{roomId:D}` và `user:{userId:D}`; không nhận group name từ client. Group user được đăng ký khi JWT hợp lệ. Registry không thay thế membership database.
+Api giữ registry thread-safe trong memory: user → connections, room → subscriptions. Server tự xây group `room:{roomId:D}`; user group dành cho notification chưa triển khai; không nhận group name từ client. SignalR UserIdentifier lấy từ sub UUID trong JWT. Registry không thay thế membership database.
 
-Để tránh race subscribe/leave trên một instance, Api có gate ngắn theo `(roomId, userId)` dùng chung cho SubscribeRoom và leave: subscribe giữ gate khi kiểm tra membership và thêm connection; leave giữ gate khi xóa membership trong transaction, rồi gỡ mọi connection của user khỏi group phòng. Không giữ transaction database trong lúc gọi SignalR. Unsubscribe/disconnect cũng cập nhật registry nhất quán và thao tác idempotent.
+Để tránh race subscribe/leave trên một instance, Api hiện dùng một gate toàn instance chung cho SubscribeRoom và leave (đơn giản nhưng giới hạn throughput subscription): subscribe giữ gate khi kiểm tra membership và thêm connection; leave giữ gate khi xóa membership trong transaction, rồi gỡ mọi connection của user khỏi group phòng. Không giữ transaction database trong lúc gọi SignalR. Unsubscribe/disconnect cũng cập nhật registry nhất quán và thao tác idempotent.
 
 Nếu không thể gỡ subscription sau leave, ngắt các connection liên quan trước khi trả thành công; cleanup được hoàn tất hoặc request báo lỗi vận hành (membership có thể đã xóa, retry leave để cleanup). Không giữ subscription đã biết là không hợp lệ. Event đã gửi/in-flight trước khi leave hoàn tất có thể tới sau; client loại event phòng đã rời. Gate và registry là chi tiết Api, không đưa SignalR vào Application.
 

@@ -2,7 +2,7 @@
 
 Ứng dụng chat nhóm phục vụ portfolio, thiết kế dùng ASP.NET Core .NET 10,
 PostgreSQL và SignalR cùng React + TypeScript. Repository hiện mới hoàn thành
-bước khởi tạo, CI, persistence EF Core/PostgreSQL, nền tảng API, Identity/JWT authentication và quản lý phòng; chưa có chức năng chat.
+bước khởi tạo, CI, persistence EF Core/PostgreSQL, nền tảng API, Identity/JWT authentication và quản lý phòng/tin nhắn REST + SignalR MessageCreated.
 
 ## Yêu cầu môi trường
 
@@ -174,5 +174,9 @@ chứa placeholder khi cần cấu hình ở bước sau. Không log token, pass
 
 Các tài liệu mô tả đích thiết kế, không phải danh sách tính năng đã hoàn thành.
 Persistence, Identity store, Docker Compose và PostgreSQL Testcontainers đã có.
-Gửi tin/notification, SignalR và Playwright
+Notification và Playwright
 sẽ được thực hiện theo các prompt sau.
+
+Tin nhắn REST: xem [hợp đồng, transaction và cách chạy thử](docs/messages.md).
+
+SignalR: xem [Hub, JWT, lỗi publish và giới hạn một instance](docs/signalr.md).

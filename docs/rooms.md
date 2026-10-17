@@ -1,6 +1,6 @@
 # Phòng chat
 
-Đã triển khai REST tại `/api/rooms`. Tất cả endpoint cần Bearer JWT; OpenAPI Development tự khai báo Bearer cho các operation này. Chưa có SignalR hoặc endpoint message.
+Đã triển khai REST tại `/api/rooms`. Tất cả endpoint cần Bearer JWT; OpenAPI Development tự khai báo Bearer cho các operation này. SignalR đã tích hợp, xem [signalr.md](signalr.md). Endpoint message đã có, xem [messages.md](messages.md).
 
 | Method | Path | Input / kết quả |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ Application xử lý policy; Controller chỉ binding/HTTP. Infrastructure thự
 
 RoomMember trong database quyết định quyền mỗi request, không dùng claim membership/cache. Public non-member được xem metadata trong danh sách public; chi tiết và members trả 403 `membership_required`. Private non-member và room không tồn tại trả cùng 404 `room_not_found`, kể cả join/add. Thành viên private tự join trả 403 `private_join_forbidden`. Member không phải owner thêm user trả 403 `owner_required`. Owner public thêm user trả 409 `private_room_required`. Chỉ owner private hợp lệ mới được lookup username (chuẩn hóa bằng Identity); không thấy user trả 404 `user_not_found`.
 
-Leave của owner trả 409 `owner_cannot_leave`. Leave của non-member/missing/private lạ là 204 no-op. Sau leave hoàn tất, request mới kiểm tra lại database và không còn quyền đọc. Request đọc đã được cấp quyền trước một leave đồng thời có thể hoàn tất; không thu hồi response đang bay. Khi triển khai gửi tin cần kiểm tra membership trong transaction gửi; khi triển khai SignalR cần phối hợp leave/subscription như tài liệu kiến trúc. Hiện không có API gửi tin để kiểm thử việc từ chối gửi qua HTTP.
+Leave của owner trả 409 `owner_cannot_leave`. Leave của non-member/missing/private lạ là 204 no-op. Sau leave hoàn tất, request mới kiểm tra lại database và không còn quyền đọc. Request đọc đã được cấp quyền trước một leave đồng thời có thể hoàn tất; không thu hồi response đang bay. Gửi tin đã kiểm tra membership và giữ row lock trong transaction; leave và subscription được phối hợp bằng gate trong memory, cleanup mọi tab sau delete. Integration test message kiểm tra từ chối đọc/gửi/retry sau leave qua HTTP.
 
 ## Chạy thử
 
@@ -33,4 +33,4 @@ Leave của owner trả 409 `owner_cannot_leave`. Leave của non-member/missing
 4. Dùng token owner gọi POST `/api/rooms/{id}/members` với username tài khoản thứ hai. Tài khoản đó đọc detail/members được; DELETE membership rồi đọc lại nhận 404. Thử public với POST join.
 5. Chạy `dotnet test backend/MiniChat.slnx --configuration Release` (Docker Linux containers phải hoạt động). Test dùng migrations và PostgreSQL Testcontainers thật, không dùng dữ liệu giả.
 
-Chưa có UI phòng, SignalR, gửi/lịch sử tin, remove member, chuyển owner hoặc xóa phòng. Không thay đổi package hay schema trong bước này.
+Chưa có UI phòng, remove member, chuyển owner hoặc xóa phòng. Không thay đổi package hay schema trong bước này.

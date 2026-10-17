@@ -2,7 +2,7 @@ using MiniChat.Domain.Rooms;
 
 namespace MiniChat.Application.Rooms;
 
-public sealed class RoomService(IRoomStore store, TimeProvider clock)
+public sealed class RoomService(IRoomStore store, TimeProvider clock, IRoomSubscriptions subscriptions)
 {
     public async Task<RoomDto> CreateAsync(Guid caller, string name, string? description, RoomVisibility visibility, CancellationToken ct)
     {
@@ -49,9 +49,16 @@ public sealed class RoomService(IRoomStore store, TimeProvider clock)
 
     public async Task LeaveAsync(Guid roomId, Guid caller, CancellationToken ct)
     {
+        await using var gate = await subscriptions.EnterAsync(ct);
         var access = await store.FindAsync(roomId, caller, ct);
         if (access?.Room.OwnerId == caller) throw new RoomFailure("owner_cannot_leave");
-        await store.RemoveMemberAsync(roomId, caller, ct);
+        try { await store.RemoveMemberAsync(roomId, caller, ct); }
+        finally
+        {
+            // A canceled command can have an uncertain commit outcome. Fail closed for subscriptions
+            // even then; a still-member caller can subscribe again after this gate is released.
+            await subscriptions.RevokeAsync(roomId, caller);
+        }
     }
 
     public async Task<CursorPage<RoomDto>> ListAsync(Guid caller, bool mine, string? cursor, int limit, CancellationToken ct)

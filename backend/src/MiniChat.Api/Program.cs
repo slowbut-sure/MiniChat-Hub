@@ -6,6 +6,8 @@ using MiniChat.Api.Errors;
 using MiniChat.Api.Observability;
 using MiniChat.Infrastructure;
 using MiniChat.Infrastructure.Persistence;
+using MiniChat.Api.Realtime;
+using Microsoft.AspNetCore.SignalR;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -15,6 +17,12 @@ builder.Services.AddHealthChecks().AddCheck<DatabaseReadinessCheck>(
     "database", tags: ["ready"], timeout: TimeSpan.FromSeconds(5));
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddJwtAuthentication();
+builder.Services.AddSignalR(options => options.EnableDetailedErrors = false);
+builder.Services.AddSingleton<IUserIdProvider, SubjectUserIdProvider>();
+builder.Services.AddSingleton<ConnectionRegistry>();
+builder.Services.AddSingleton<MiniChat.Application.Rooms.IRoomSubscriptions>(services => services.GetRequiredService<ConnectionRegistry>());
+builder.Services.AddScoped<ChatSubscriptions>();
+builder.Services.AddScoped<MiniChat.Application.Messages.IMessageEvents, SignalRMessageEvents>();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddSingleton<IProblemDetailsWriter, ApiProblemWriter>();
 builder.Services.AddProblemDetails();
@@ -67,6 +75,7 @@ app.UseStatusCodePages(context =>
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
+app.MapHub<ChatHub>("/hubs/chat", options => options.CloseOnAuthenticationExpiration = true);
 if (app.Environment.IsDevelopment() && app.Configuration.GetValue<bool>("OpenApi:Enabled"))
 {
     app.MapOpenApi();
