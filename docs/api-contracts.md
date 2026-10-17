@@ -67,7 +67,7 @@ Mỗi request kiểm tra membership và đọc page trong một snapshot databas
 
 ## ProblemDetails
 
-Lỗi REST trả `application/problem+json`, gồm `type`, `title`, `status`, `detail` (an toàn), `instance` (path không query), extension `code`, `traceId`; validation thêm `errors` map tên field → mảng thông báo. `type` dùng `about:blank` ở bản đầu, client phân nhánh bằng `code`, không bằng nội dung title/detail.
+Lỗi REST trả `application/problem+json`, gồm `type`, `title`, `status`, `detail` (an toàn), `instance` (path không query), extension `code`, `traceId`, `correlationId`; validation thêm `errors` map tên field → mảng thông báo. `type` dùng `about:blank` ở bản đầu, client phân nhánh bằng `code`, không bằng nội dung title/detail. Nền tảng hiện có và code mặc định được mô tả trong [api-foundation.md](api-foundation.md); code nghiệp vụ bên dưới được bổ sung cùng từng tính năng.
 
 ```json
 {
@@ -77,7 +77,8 @@ Lỗi REST trả `application/problem+json`, gồm `type`, `title`, `status`, `d
   "detail": "Join this public room before accessing messages.",
   "instance": "/api/v1/rooms/7e441319-38d4-4e79-8d0d-2c233d912227/messages",
   "code": "membership_required",
-  "traceId": "request-correlation-id"
+  "traceId": "w3c-trace-id",
+  "correlationId": "request-correlation-id"
 }
 ```
 

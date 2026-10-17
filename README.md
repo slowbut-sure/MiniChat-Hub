@@ -2,7 +2,7 @@
 
 Ứng dụng chat nhóm phục vụ portfolio, thiết kế dùng ASP.NET Core .NET 10,
 PostgreSQL và SignalR cùng React + TypeScript. Repository hiện mới hoàn thành
-bước khởi tạo, CI và persistence EF Core/PostgreSQL; chưa có endpoint authentication hoặc chat.
+bước khởi tạo, CI, persistence EF Core/PostgreSQL và nền tảng API; chưa có endpoint authentication hoặc chat.
 
 ## Yêu cầu môi trường
 
@@ -64,6 +64,11 @@ HTTP 200, `text/plain`, body `Healthy`. Đây là liveness không cần đăng n
 chỉ xác nhận process API đang chạy, không kiểm tra database/readiness. Dùng HTTP
 localhost cho bước phát triển này; cấu hình HTTPS triển khai sẽ được bổ sung sau.
 
+[Readiness](http://localhost:5080/health/ready) kiểm tra kết nối PostgreSQL, trả
+200 khi sẵn sàng hoặc 503 ProblemDetails khi chưa sẵn sàng. Development cung cấp
+[OpenAPI JSON](http://localhost:5080/openapi/v1.json). Xem [nền tảng API](docs/api-foundation.md)
+cho error contract, CORS, correlation ID, logging và cấu hình Production.
+
 Trước khi thao tác persistence, làm theo [PostgreSQL local và migration](docs/persistence.md).
 API không tự migrate khi khởi động. Unit tests riêng (không cần Docker):
 
@@ -99,7 +104,9 @@ Không có PostgreSQL service khai báo riêng hoặc deploy job; không bỏ qu
 Integration tests dùng Testcontainers khởi chạy PostgreSQL trên Docker của runner.
 
 Backend cài SDK từ `global.json`, restore locked dependencies, build Release,
-chạy unit/integration tests và xuất TRX. Nếu bước test đã chạy, workflow upload kết quả kể cả
+chạy unit test, xác minh Docker rồi chạy persistence/HTTP integration tests ở bước riêng.
+WebApplicationFactory dùng PostgreSQL Testcontainers cô lập và áp dụng migration thật.
+Các bước test xuất TRX; workflow upload kết quả đã có kể cả
 khi test thất bại; artifact `backend-test-results` được giữ 7 ngày, tải tại trang
 run trong tab Actions. Nếu restore/build thất bại trước bước test thì không có
 test results để upload. Thiếu file TRX sau khi chạy test cũng được báo lỗi.
@@ -114,7 +121,9 @@ Sau khi cài đúng SDK/Node/npm ở phần yêu cầu môi trường, chạy t�
 ```sh
 dotnet restore backend/MiniChat.slnx --locked-mode
 dotnet build backend/MiniChat.slnx --configuration Release --no-restore
-dotnet test backend/MiniChat.slnx --configuration Release --no-build --no-restore --logger trx --results-directory backend/TestResults
+dotnet test backend/tests/MiniChat.UnitTests --configuration Release --no-build --no-restore --logger trx --results-directory backend/TestResults/unit
+docker info
+dotnet test backend/tests/MiniChat.IntegrationTests --configuration Release --no-build --no-restore --logger trx --results-directory backend/TestResults/integration
 ```
 
 TRX local nằm trong `backend/TestResults/` và được `.gitignore` bỏ qua. Tiếp tục:
@@ -157,6 +166,7 @@ chứa placeholder khi cần cấu hình ở bước sau. Không log token, pass
 - [REST contracts](docs/api-contracts.md)
 - [Realtime contracts](docs/realtime-contracts.md)
 - [Persistence và PostgreSQL local](docs/persistence.md)
+- [Nền tảng API và cấu hình môi trường](docs/api-foundation.md)
 
 Các tài liệu mô tả đích thiết kế, không phải danh sách tính năng đã hoàn thành.
 Persistence, Identity store, Docker Compose và PostgreSQL Testcontainers đã có.

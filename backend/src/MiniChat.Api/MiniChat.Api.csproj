@@ -1,5 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../MiniChat.Application/MiniChat.Application.csproj" />
     <ProjectReference Include="../MiniChat.Infrastructure/MiniChat.Infrastructure.csproj" />
   </ItemGroup>
