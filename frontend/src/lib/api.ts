@@ -26,6 +26,7 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   return await response.json() as T
 }
 const errors: Record<string, string> = {
+  idempotency_conflict: 'Mã gửi này đã được dùng với nội dung khác. Không thể gửi lại nội dung này bằng cùng mã.',
   invalid_credentials: 'Tên đăng nhập hoặc mật khẩu không đúng.', username_taken: 'Tên đăng nhập này đã được sử dụng.',
   validation_failed: 'Thông tin chưa hợp lệ. Vui lòng kiểm tra các trường và thử lại.',
   unauthorized: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', membership_required: 'Bạn cần tham gia phòng trước khi xem nội dung.',

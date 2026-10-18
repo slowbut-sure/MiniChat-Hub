@@ -20,6 +20,8 @@
     "noUnusedParameters": true
   },
   "include": [
-    "vite.config.ts"
+    "vite.config.ts",
+    "vitest.live.config.ts",
+    "playwright.config.ts"
   ]
 }

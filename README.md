@@ -183,3 +183,14 @@ SignalR: xem [Hub, JWT, lỗi publish và giới hạn một instance](docs/sign
 Connection lifecycle: [multi-tab, disconnect, thu hồi quyền và partial failure](docs/connection-lifecycle.md).
 
 Frontend auth/phòng: [chạy local, session memory, routing và giới hạn](docs/frontend-auth-rooms.md).
+
+Frontend chat REST: [lịch sử, composer, retry và cuộn](docs/frontend-messages.md).
+
+Frontend SignalR: [session connection, room events và reconnect cơ bản](docs/frontend-signalr.md).
+Kiểm tra bằng hai Chromium contexts: `./frontend/tests/run-live.ps1 -Browser`
+(cài Chromium trước với `npm exec playwright -- install chromium` trong frontend).
+
+Kiểm thử UI phòng với hai tài khoản và PostgreSQL thật (PowerShell, Docker đang chạy,
+đã `npm ci` trong frontend): `./frontend/tests/run-live.ps1` từ repository root.
+Script dùng database riêng và tự dọn sau kiểm thử. Các kiểm tra frontend thường ngày:
+`npm run lint`, `npm run typecheck`, `npm run build`, `npm test` trong `frontend`.

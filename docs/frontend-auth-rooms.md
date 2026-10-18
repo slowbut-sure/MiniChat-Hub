@@ -36,7 +36,7 @@ Timer theo expiresAtUtc dọn session; kiểm tra lại khi focus/visibility tr�
 
 Bố cục desktop sidebar/content; mobile xếp dọc, danh sách sidebar cuộn được. Input có label, autocomplete và focus outline; button/link dùng bàn phím, skip link tới nội dung phòng. Tên/mô tả room render text, không raw HTML.
 
-**Chưa triển khai frontend SignalR, gửi/đọc message, notification hoặc catch-up.** Status ghi rõ real-time chưa kết nối, chuông chỉ là vị trí thông báo chưa bật. Không hiển thị message/unread count giả. Việc thu hồi quyền ở tab khác được backend kiểm tra khi gọi API; frontend chưa nhận RoomAccessRevoked. Refresh danh sách/đổi phòng để đối soát; token vẫn hết hạn như bình thường.
+**Đã có gửi/đọc message qua REST và frontend SignalR; chưa notification hoặc catch-up.** Xem [connection manager](frontend-signalr.md). Status hiển thị trạng thái transport, chuông chỉ là vị trí thông báo chưa bật. RoomAccessRevoked dọn phòng đang mở, điều hướng về chọn phòng và làm mới danh sách. Backend vẫn kiểm tra quyền mỗi request; token hết hạn yêu cầu đăng nhập lại.
 
 ## Kiểm tra
 
@@ -51,3 +51,32 @@ npm test
 ```
 
 Test React Testing Library/Vitest bao gồm login success/failure, protected deep-link, token expiry, API 401, giữ session khi lỗi mạng và retry, registration validation/duplicate và cursor pagination. Các test này không thay thế E2E trình duyệt với PostgreSQL; Playwright flow sẽ thuộc bước sau. Backend không thay đổi trong bước này.
+
+### Phòng và kiểm thử với hai tài khoản thật
+
+Các thao tác create/join/leave cập nhật sidebar; thêm member tải lại danh sách thành viên.
+Nút làm mới cho phòng của tôi, phòng public và thành viên giúp nhận thay đổi từ tài khoản
+khác khi chưa có SignalR frontend. Chỉ owner của private room thấy form thêm member;
+backend vẫn kiểm tra quyền mỗi request. Rời phòng thành công chuyển về `/chat`.
+URL `/chat/rooms/:roomId` mở lại được trong session còn hiệu lực; reload vẫn mất session.
+Submit có khóa đồng bộ và trạng thái disabled trong khi request đang chạy.
+
+API public hiện không có tham số tìm kiếm. Ô lọc tìm tên/mô tả không phân biệt hoa thường
+trong **các trang đã tải**, không tìm toàn bộ database. Nhấn Tải thêm để mở rộng phạm vi;
+giao diện ghi rõ giới hạn này. Dữ liệu chỉ lấy từ `/api/rooms/public`, không trộn danh sách mine.
+
+Từ repository root, với PowerShell 7, Docker, .NET và Node đã cài, sau `npm ci` trong frontend:
+
+```powershell
+./frontend/tests/run-live.ps1
+```
+
+Script tạo PostgreSQL riêng trên cổng ngẫu nhiên, secret ngẫu nhiên trong environment,
+áp dụng migrations, chạy backend ở cổng 5089 (`-ApiPort` để đổi), rồi chạy
+`npm exec vitest -- run --config vitest.live.config.ts`. Cuối cùng dừng backend và xóa
+container/volume kiểm thử do script tạo, khôi phục environment; không dùng database local của bạn.
+Suite opt-in `tests/rooms.live.tsx` dùng React Testing Library/jsdom với fetch HTTP thật,
+hai tài khoản owner/member mới: tạo hai loại phòng, join, thêm member, mở lại URL,
+ẩn thao tác owner, private không lọt public, leave và backend từ chối đọc/gửi sau leave.
+Không stub response; đây là kiểm thử UI/API, chưa phải E2E trong trình duyệt thật hay kiểm tra CORS.
+`npm test` vẫn chạy unit tests thông thường, không đòi backend đang chạy.

@@ -1,0 +1,118 @@
+import { HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr'
+import { currentSession, subscribeSession } from './session'
+import type { Message, Session } from './types'
+
+export type ConnectionStatus = 'Connecting' | 'Connected' | 'Reconnecting' | 'Disconnected'
+interface HubResult { success: boolean; error: { code: string } | null }
+// A replacement session must wait until the previous transport has stopped.
+let stopped: Promise<void> = Promise.resolve()
+
+export class ChatConnection {
+  private connection
+  private owner: Session
+  private refs = 0
+  private disposed = false
+  private starting = false
+  private status: ConnectionStatus = 'Disconnected'
+  private listeners = new Set<() => void>()
+  private messages = new Set<(message: Message) => void>()
+  private revocations = new Set<(roomId: string) => void>()
+  private desired: string | null = null
+  private subscribed: string | null = null
+  private blocked = new Set<string>()
+  private queue: Promise<void> = Promise.resolve()
+  private unsubscribeSession?: () => void
+
+  constructor(session: Session) {
+    this.owner = session
+    this.connection = new HubConnectionBuilder()
+      .withUrl(`${(import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')}/hubs/chat`, {
+        accessTokenFactory: () => currentSession() === this.owner ? currentSession()?.accessToken ?? '' : '',
+        withCredentials: false,
+        logMessageContent: false,
+      })
+      .configureLogging(LogLevel.None)
+      .withAutomaticReconnect([0, 2000, 10000, 30000])
+      .build()
+    // Register exactly once, before any start; callbacks never log payloads or URLs.
+    this.connection.on('MessageCreated', (message: Message) => {
+      if (this.valid() && message.roomId === this.desired && !this.blocked.has(message.roomId)) this.messages.forEach(listener => listener(message))
+    })
+    this.connection.on('RoomAccessRevoked', ({ roomId }: { roomId: string }) => this.revoke(roomId))
+    this.connection.onreconnecting(() => { if (this.valid()) { this.subscribed = null; this.setStatus('Reconnecting') } })
+    this.connection.onreconnected(() => { if (this.valid()) { this.subscribed = null; this.setStatus('Connected'); this.sync() } })
+    this.connection.onclose(() => { this.subscribed = null; if (!this.disposed) this.setStatus('Disconnected') })
+  }
+  private valid() { return !this.disposed && currentSession() === this.owner }
+  private setStatus(value: ConnectionStatus) { this.status = value; this.listeners.forEach(listener => listener()) }
+  getSnapshot = () => this.status
+  listen = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
+  onMessage = (listener: (message: Message) => void) => { this.messages.add(listener); return () => { this.messages.delete(listener) } }
+  onRevoked = (listener: (roomId: string) => void) => { this.revocations.add(listener); return () => { this.revocations.delete(listener) } }
+  acquire() {
+    this.refs++
+    this.unsubscribeSession ??= subscribeSession(() => { if (!this.valid()) this.dispose() })
+    // StrictMode setup/cleanup/setup settles before creating a transport.
+    queueMicrotask(() => { if (this.refs && this.valid()) void this.start() })
+    return () => {
+      this.refs--
+      queueMicrotask(() => { if (!this.refs) this.dispose() })
+    }
+  }
+  async start() {
+    if (!this.valid() || this.starting || this.connection.state !== HubConnectionState.Disconnected) return
+    this.starting = true
+    this.setStatus('Connecting')
+    try {
+      await stopped
+      if (!this.valid() || !this.refs) return
+      await this.connection.start()
+      if (this.valid()) { this.setStatus('Connected'); this.sync() }
+    } catch { if (this.valid()) this.setStatus('Disconnected') }
+    finally { this.starting = false }
+  }
+  room(roomId: string) {
+    this.desired = roomId
+    this.blocked.delete(roomId) // Explicitly opening again permits a fresh DB permission check.
+    this.sync()
+    return () => { if (this.desired === roomId) { this.desired = null; this.sync() } }
+  }
+  private revoke(roomId: string) {
+    if (!this.valid()) return
+    this.blocked.add(roomId)
+    if (this.desired === roomId) this.desired = null
+    this.revocations.forEach(listener => listener(roomId))
+    this.sync()
+  }
+  private sync() {
+    this.queue = this.queue.then(async () => {
+      if (!this.valid() || this.connection.state !== HubConnectionState.Connected) return
+      if (this.subscribed && this.subscribed !== this.desired) {
+        const result = await this.connection.invoke<HubResult>('UnsubscribeRoom', this.subscribed)
+        if (!result.success) throw new Error('unsubscribe_failed')
+        this.subscribed = null
+      }
+      const room = this.desired
+      if (room && this.subscribed !== room && !this.blocked.has(room)) {
+        const result = await this.connection.invoke<HubResult>('SubscribeRoom', room)
+        if (result.success) this.subscribed = room
+        else if (['room_not_found', 'membership_required'].includes(result.error?.code ?? '')) this.revoke(room)
+        else throw new Error('subscribe_failed')
+      }
+    }).catch(async () => {
+      // If group cleanup is uncertain, discard this transport rather than retain old groups.
+      if (this.valid()) { await this.connection.stop(); this.subscribed = null; this.setStatus('Disconnected') }
+    })
+  }
+  private dispose() {
+    if (this.disposed) return
+    this.disposed = true
+    this.unsubscribeSession?.()
+    this.desired = null; this.subscribed = null
+    this.messages.clear(); this.revocations.clear(); this.blocked.clear()
+    this.setStatus('Disconnected')
+    this.connection.off('MessageCreated'); this.connection.off('RoomAccessRevoked')
+    const transportStop = this.connection.stop()
+    stopped = Promise.all([stopped, transportStop]).then(() => undefined)
+  }
+}

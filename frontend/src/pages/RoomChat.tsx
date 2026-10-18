@@ -1,0 +1,165 @@
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import type { FormEvent, KeyboardEvent } from 'react'
+import { api, errorText, isAborted } from '../lib/api'
+import { mergeMessages } from '../lib/messages'
+import { useSession } from '../lib/session'
+import type { Message, MessagePage } from '../lib/types'
+import { useRealtime } from '../lib/realtimeContext'
+
+interface PendingMessage { clientMessageId: string; content: string; status: 'sending' | 'failed'; error?: string }
+interface ScrollPosition { bottom: boolean; key?: string; offset: number }
+
+// Keying the inner component also protects callers that change roomId without remounting.
+export default function RoomChat({ roomId }: { roomId: string }) {
+  return <Conversation key={roomId} roomId={roomId} />
+}
+function Conversation({ roomId }: { roomId: string }) {
+  const { session } = useSession()
+  const [messages, setMessages] = useState<Message[]>([])
+  const [pending, setPending] = useState<PendingMessage[]>([])
+  const [draft, setDraft] = useState('')
+  const [error, setError] = useState('')
+  const [inputError, setInputError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [loaded, setLoaded] = useState(false)
+  const [cursor, setCursor] = useState<string | null>(null)
+  const [unseen, setUnseen] = useState(false)
+  const scroll = useRef<HTMLDivElement>(null)
+  const position = useRef<ScrollPosition | null>(null)
+  const lifetime = useRef<AbortController | null>(null)
+  const reading = useRef(false)
+  const sending = useRef(new Set<string>())
+  const composing = useRef(false)
+  const draftValue = useRef('')
+  const path = `/api/rooms/${roomId}/messages`
+  const realtime = useRealtime()
+  const receive = useEffectEvent((message: Message) => {
+    if (message.roomId !== roomId || lifetime.current?.signal.aborted) return
+    if (!messages.some(item => item.id === message.id)) rememberScroll(true)
+    setMessages(old => mergeMessages(old, [message]))
+    if (message.sender.id === session?.user.id) setPending(old => old.filter(item => item.clientMessageId !== message.clientMessageId))
+  })
+  useEffect(() => {
+    if (!realtime) return
+    const off = realtime.onMessage(message => receive(message))
+    const release = realtime.room(roomId)
+    return () => { off(); release() }
+  }, [realtime, roomId])
+
+  function nearBottom() {
+    const element = scroll.current
+    return !element || element.scrollHeight - element.scrollTop - element.clientHeight <= 80
+  }
+  function rememberScroll(append: boolean) {
+    const element = scroll.current
+    if (!element) return
+    const bottom = append && nearBottom()
+    const top = element.getBoundingClientRect().top
+    const anchor = [...element.querySelectorAll<HTMLElement>('[data-message-key]')].find(item => item.getBoundingClientRect().bottom > top)
+    position.current = { bottom, key: anchor?.dataset.messageKey, offset: anchor ? anchor.getBoundingClientRect().top - top : 0 }
+    if (append && !bottom) setUnseen(true)
+  }
+  useLayoutEffect(() => {
+    const element = scroll.current
+    const saved = position.current
+    position.current = null
+    if (!element || !saved) return
+    if (saved.bottom) element.scrollTop = element.scrollHeight
+    else if (saved.key) {
+      const anchor = [...element.querySelectorAll<HTMLElement>('[data-message-key]')].find(item => item.dataset.messageKey === saved.key)
+      if (anchor) element.scrollTop += anchor.getBoundingClientRect().top - element.getBoundingClientRect().top - saved.offset
+    }
+  }, [messages, pending])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    lifetime.current = controller
+    // Initial response belongs exclusively to this mounted room.
+    void api<MessagePage>(`${path}?limit=50`, { signal: controller.signal }).then(page => {
+      if (controller.signal.aborted) return
+      position.current = { bottom: true, offset: 0 }
+      setMessages(old => mergeMessages(old, page.items))
+      setCursor(page.nextBeforeSequence); setLoaded(true)
+    }).catch(failure => { if (!controller.signal.aborted && !isAborted(failure)) setError(errorText(failure)) })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [path])
+
+  async function loadHistory() {
+    const controller = lifetime.current
+    if (reading.current || loading || !controller || controller.signal.aborted) return
+    reading.current = true
+    setLoading(true); setError('')
+    try {
+      const page = await api<MessagePage>(`${path}?limit=50${loaded && cursor ? `&beforeSequence=${encodeURIComponent(cursor)}` : ''}`, { signal: controller.signal })
+      if (controller.signal.aborted) return
+      if (loaded) rememberScroll(false)
+      else position.current = { bottom: true, offset: 0 }
+      setMessages(old => mergeMessages(old, page.items))
+      setCursor(page.nextBeforeSequence); setLoaded(true)
+    } catch (failure) { if (!controller.signal.aborted && !isAborted(failure)) setError(errorText(failure)) }
+    finally { reading.current = false; if (!controller.signal.aborted) setLoading(false) }
+  }
+  async function send(intent: PendingMessage) {
+    const controller = lifetime.current
+    if (sending.current.has(intent.clientMessageId) || !controller || controller.signal.aborted) return
+    sending.current.add(intent.clientMessageId)
+    rememberScroll(true)
+    setPending(old => old.some(item => item.clientMessageId === intent.clientMessageId)
+      ? old.map(item => item.clientMessageId === intent.clientMessageId ? { ...item, status: 'sending', error: undefined } : item)
+      : [...old, { ...intent, status: 'sending', error: undefined }])
+    try {
+      const message = await api<Message>(path, { method: 'POST', body: { content: intent.content, clientMessageId: intent.clientMessageId }, signal: controller.signal })
+      if (controller.signal.aborted) return
+      rememberScroll(true)
+      setMessages(old => mergeMessages(old, [message]))
+      setPending(old => old.filter(item => item.clientMessageId !== intent.clientMessageId))
+    } catch (failure) {
+      if (!controller.signal.aborted && !isAborted(failure)) {
+        rememberScroll(false)
+        setPending(old => old.map(item => item.clientMessageId === intent.clientMessageId ? { ...item, status: 'failed', error: errorText(failure) } : item))
+      }
+    } finally { sending.current.delete(intent.clientMessageId) }
+  }
+  function submit(event?: FormEvent) {
+    event?.preventDefault()
+    if (composing.current || !loaded) return
+    const content = draftValue.current
+    if (!content.trim() || content.length > 2000 || content.includes('\0')) { setInputError('Nhập từ 1 đến 2.000 ký tự, không chỉ khoảng trắng và không chứa ký tự null.'); return }
+    // Clear synchronously: two submit events cannot create two intentions from one draft.
+    draftValue.current = ''; setDraft(''); setInputError('')
+    void send({ clientMessageId: crypto.randomUUID(), content, status: 'sending' })
+  }
+  function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !composing.current && event.keyCode !== 229) {
+      event.preventDefault(); submit()
+    }
+  }
+  const confirmedKeys = new Set(messages.map(message => `${message.sender.id}:${message.clientMessageId}`))
+  // Pending rows are local attempts, never fabricated server messages.
+  return <section className="chat-panel" aria-label="Trò chuyện">
+    <div className="history-controls">
+      {(cursor || !loaded) && <button disabled={loading} onClick={() => void loadHistory()}>{loading ? 'Đang tải tin…' : loaded ? 'Tải tin cũ hơn' : 'Thử lại lịch sử'}</button>}
+      {error && <p role="alert" className="error">{error} {loaded && <button disabled={loading} onClick={() => void loadHistory()}>Thử lại lịch sử</button>}</p>}
+    </div>
+    <div className="message-list" ref={scroll} role="region" aria-label="Lịch sử tin nhắn" tabIndex={0} onScroll={() => { if (nearBottom()) setUnseen(false) }}>
+      {loaded && !messages.length && !pending.length && <p className="muted">Chưa có tin nhắn. Bắt đầu cuộc trò chuyện.</p>}
+      <ol>{messages.map(message => <li key={message.id} data-message-key={message.id} className="message">
+        <header><strong>{message.sender.username}</strong> <time dateTime={message.createdAtUtc}>{new Date(message.createdAtUtc).toLocaleString('vi-VN')}</time></header>
+        <p className="message-content">{message.content}</p><small>Đã lưu</small>
+      </li>)}</ol>
+      <ol aria-label="Tin đang gửi hoặc thất bại">{pending.filter(item => !confirmedKeys.has(`${session?.user.id}:${item.clientMessageId}`)).map(item => <li key={item.clientMessageId} data-message-key={item.clientMessageId} className="message pending-message">
+        <strong>Bạn</strong><p className="message-content">{item.content}</p>
+        {item.status === 'sending' ? <small role="status">Đang gửi…</small> : <><p role="alert">Gửi chưa được xác nhận. {item.error}</p><button onClick={() => void send(item)}>Thử gửi lại</button></>}
+      </li>)}</ol>
+    </div>
+    {unseen && <button className="new-messages" onClick={() => { if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight; setUnseen(false) }}>Có tin mới · Xuống cuối</button>}
+    <form onSubmit={submit} className="composer">
+      <label htmlFor={`compose-${roomId}`}>Tin nhắn</label>
+      <textarea id={`compose-${roomId}`} value={draft} maxLength={2000} rows={3} disabled={!loaded} onChange={event => { draftValue.current = event.target.value; setDraft(event.target.value) }} onKeyDown={keyDown} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} aria-describedby={`compose-help-${roomId}`} />
+      <small id={`compose-help-${roomId}`}>Enter để gửi · Shift+Enter để xuống dòng · {draft.length}/2.000</small>
+      {inputError && <p role="alert" className="error">{inputError}</p>}
+      <button type="submit" className="primary" disabled={!loaded || !draft.trim()}>Gửi tin</button>
+    </form>
+  </section>
+}

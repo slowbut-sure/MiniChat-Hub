@@ -5,6 +5,14 @@ import App from './App'
 import { clearSession, currentSession, startSession } from './lib/session'
 import type { Session } from './lib/types'
 
+vi.mock('./lib/realtime', () => ({ ChatConnection: class {
+  listen = () => () => {}
+  getSnapshot = () => 'Disconnected'
+  acquire = () => () => {}
+  onRevoked = () => () => {}
+  start = async () => {}
+} }))
+
 const session = (): Session => ({ accessToken: 'test-token-not-real', expiresAtUtc: new Date(Date.now() + 60_000).toISOString(), user: { id: 'user-1', username: 'alice' } })
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const fetchMock = vi.fn<typeof fetch>()
@@ -21,6 +29,30 @@ beforeEach(() => {
   fetchMock.mockResolvedValue(json({ items: [], nextCursor: null, hasMore: false }))
 })
 afterEach(() => { clearSession(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+it('blocks repeated create submissions and preserves a server rejection for correction', async () => {
+  startSession(session())
+  let complete: ((response: Response) => void) | undefined
+  fetchMock.mockImplementation(async (input, options) => {
+    if (String(input) === '/api/rooms' && options?.method === 'POST') {
+      return new Promise<Response>(resolve => { complete = resolve })
+    }
+    return json({ items: [], nextCursor: null, hasMore: false })
+  })
+  open('/chat/new')
+  const name = screen.getByLabelText('Tên phòng')
+  fireEvent.change(name, { target: { value: 'My room' } })
+  const form = name.closest('form')!
+  fireEvent.submit(form)
+  fireEvent.submit(form)
+  expect(fetchMock.mock.calls.filter(([url]) => url === '/api/rooms')).toHaveLength(1)
+  expect(name).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Đang tạo…' })).toBeDisabled()
+  await act(async () => { complete!(json({ status: 400, errors: { Name: ['invalid'] } }, 400)) })
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(name).toHaveValue('My room')
+  expect(screen.getByRole('button', { name: 'Tạo phòng' })).toBeEnabled()
+})
 
 describe('Auth and protected workspace', () => {
   it('identifies the app and makes current session limitations clear', () => {

@@ -22,11 +22,11 @@ export function currentSession() {
   if (state.session && Date.parse(state.session.expiresAtUtc) <= Date.now()) clearSession(true)
   return state.session
 }
-function subscribe(listener: () => void) {
+export function subscribeSession(listener: () => void) {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }
-export function useSession() { return useSyncExternalStore(subscribe, () => state) }
+export function useSession() { return useSyncExternalStore(subscribeSession, () => state) }
 // Re-check after a sleeping/background tab resumes; no storage or cross-tab token sharing.
 window.addEventListener('focus', currentSession)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) currentSession() })

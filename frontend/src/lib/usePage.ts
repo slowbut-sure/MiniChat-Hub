@@ -29,5 +29,5 @@ export function usePage<T>(path: string) {
     void Promise.resolve().then(() => { if (active) void load() })
     return () => { active = false; controller.current?.abort(); pending.current = false }
   }, [load])
-  return { items, loading, error, cursor, retry: () => load(items.length ? cursor : null), more: () => load(cursor) }
+  return { items, loading, error, cursor, refresh: () => load(), retry: () => load(items.length ? cursor : null), more: () => load(cursor) }
 }
