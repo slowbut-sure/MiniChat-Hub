@@ -36,7 +36,7 @@ Timer theo expiresAtUtc dọn session; kiểm tra lại khi focus/visibility tr�
 
 Bố cục desktop sidebar/content; mobile xếp dọc, danh sách sidebar cuộn được. Input có label, autocomplete và focus outline; button/link dùng bàn phím, skip link tới nội dung phòng. Tên/mô tả room render text, không raw HTML.
 
-**Đã có gửi/đọc message qua REST và frontend SignalR; chưa notification hoặc catch-up.** Xem [connection manager](frontend-signalr.md). Status hiển thị trạng thái transport, chuông chỉ là vị trí thông báo chưa bật. RoomAccessRevoked dọn phòng đang mở, điều hướng về chọn phòng và làm mới danh sách. Backend vẫn kiểm tra quyền mỗi request; token hết hạn yêu cầu đăng nhập lại.
+**Đã có gửi/đọc message qua REST, frontend SignalR và catch-up; chưa notification.** Xem [connection manager](frontend-signalr.md). Status hiển thị trạng thái transport, chuông chỉ là vị trí thông báo chưa bật. RoomAccessRevoked dọn phòng đang mở, điều hướng về chọn phòng và làm mới danh sách. Backend vẫn kiểm tra quyền mỗi request; token hết hạn yêu cầu đăng nhập lại.
 
 ## Kiểm tra
 

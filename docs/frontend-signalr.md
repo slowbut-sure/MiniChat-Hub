@@ -29,15 +29,38 @@ làm thay đổi thứ tự hay tạo pending mới. Không có Hub.SendMessage,
 
 ## Trạng thái và giới hạn
 
-UI hiển thị Connecting, Connected, Reconnecting, Disconnected. Reconnect cơ bản chờ
-0/2/10/30 giây; khi kết nối trở lại chỉ subscribe lại phòng hiện tại. Hết lượt hoặc
-start ban đầu thất bại có nút Kết nối lại. Connected là transport hoạt động, không phải
-cam kết lịch sử đã đồng bộ hoặc subscription đã được xác nhận.
+UI hiển thị Connecting, Connected, Reconnecting, Disconnected. Initial start chạy tối đa
+5 lần: ngay lập tức rồi chờ 1/2/5/10 giây. Chỉ một vòng start được chạy; timer chờ được
+hủy khi unmount/logout/token hết hạn. Connection từng thành công dùng automatic reconnect
+0/2/10/30 giây. Hết lượt có nút Kết nối lại; không polling kết nối vô hạn.
 
-**Chưa catch-up/buffer/synced watermark/polling**. Tin có thể bị bỏ lỡ trong khoảng mất
-kết nối, giữa tải lịch sử và subscribe, hoặc khi backend commit nhưng publish thất bại.
-Mở lại phòng để tải trang gần nhất; bước sau sẽ bổ sung đồng bộ đầy đủ. Không tuyên bố
-reconnect khôi phục mọi tin. Backend vẫn giới hạn một instance, chưa có outbox/backplane.
+Mỗi kết nối mới phải SubscribeRoom lại để backend kiểm tra membership hiện tại.
+Epoch kết nối loại bỏ ack/error của invocation thuộc connection cũ; room hiện tại được
+đọc khi xử lý queue, nên đổi phòng trong reconnect không subscribe lại phòng đã đóng.
+Connected chỉ nói về transport; “Đang đồng bộ tin nhắn…” nói về REST synchronization.
+
+## Snapshot và catch-up
+
+Handler được cài trước SubscribeRoom. Lần đầu chỉ tải trang gần nhất **sau ack**;
+event trong lúc subscribe/HTTP được merge ngay, không bị snapshot ghi đè. Snapshot trả
+highWatermarkSequence H làm baseline (không có nghĩa đã tải hết lịch sử trước trang này).
+
+Sau reconnect/subscribe ack, lấy afterSequence từ **watermark đã xác minh**, không lấy
+sequence lớn nhất vừa nhận qua event hoặc response gửi. Trang đầu chốt H, các trang sau
+dùng nextAfterSequence và cùng throughSequence=H. Tất cả được merge/sort/dedup; chỉ khi
+hoàn tất mới nâng watermark tới H. Nếu trang giữa lỗi, giữ watermark cũ; retry có thể
+đọc lại trang nhưng không hiện trùng. UI có nút Thử lại đồng bộ, không tự lặp vô hạn khi lỗi.
+
+Event tới sau H hoặc có sequence cao hơn watermark kích hoạt catch-up để xác minh cả
+khoảng còn trống; nhiều event trong cùng đợt được gộp vào vòng đang chạy. Trong HTTP,
+event vẫn merge; nếu cuối đợt observed sequence còn lớn hơn watermark thì tải đợt tiếp.
+Mỗi phòng có tối đa một vòng hợp lệ. Disconnect hủy HTTP; chuyển phòng/dispose hủy toàn bộ
+và bỏ response muộn. History beforeSequence không thay watermark catch-up.
+
+Không dùng timer polling liên tục. Nếu publish thất bại và không có event tiếp theo hay
+reconnect, client chưa thể phát hiện tin bị thiếu ngay; mở lại phòng để đối soát. Backend
+vẫn giới hạn một instance, chưa outbox/backplane. JWT hết hạn dọn session và mọi retry;
+phải đăng nhập lại, không refresh token.
 
 ## Chạy và kiểm tra
 
@@ -62,3 +85,8 @@ Kiểm tra truyền tin hai chiều, một hàng mỗi tin, đổi phòng, một
 StrictMode, RoomAccessRevoked từ REST ngoài trang và socket đóng sau logout. Không bật
 trace/video/screenshot có thể chứa credentials. Unit tests kiểm tra event/REST hai thứ tự,
 event trùng/đảo sequence/sai phòng, lease lifecycle và subscribe lại sau reconnect.
+Suite browser còn ngắt mạng một context, gửi 55 tin qua API thật, nối lại và xác minh
+toàn bộ tin xuất hiện không trùng. Unit tests thêm backoff hữu hạn, expiry khi offline,
+event giữa subscribe/snapshot, catch-up nhiều trang với H cố định, lỗi giữa trang và
+response muộn khi đổi phòng. Chưa tự động restart process backend trong suite browser;
+connection mới được xử lý cùng đường reconnect/resubscribe, không dựa vào ConnectionId cũ.

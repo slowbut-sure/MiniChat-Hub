@@ -8,6 +8,7 @@ internal static class ApiProblems
     internal static readonly IReadOnlyDictionary<string, (int Status, string Detail)> BusinessErrors =
         new Dictionary<string, (int, string)>
         {
+            ["notification_not_found"] = (404, "The requested notification was not found."),
             ["subscription_cleanup_failed"] = (503, "Membership may already be removed, but connection cleanup is incomplete. Retry leaving the room."),
             ["revocation_event_failed"] = (503, "Membership was removed and subscriptions cleaned up, but the revocation event could not be sent. Retry leaving the room."),
             ["idempotency_conflict"] = (409, "This client message identifier was already used for a different payload."),

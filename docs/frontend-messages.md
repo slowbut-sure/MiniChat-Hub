@@ -27,7 +27,7 @@ Tải tin cũ giữ offset của hàng đang nhìn thấy, không dựa vào chi
 Tin gửi mới tự cuộn khi cách đáy không quá 80px; nếu đang đọc phía trên thì giữ vị trí
 và hiện “Có tin mới · Xuống cuối”. Nút này chỉ phản ánh cập nhật REST trong giao diện;
 không phải unread count trên server. Đã có [SignalR frontend](frontend-signalr.md) cho
-tin từ người khác trong phòng đang mở; chưa polling/catch-up sau mất kết nối.
+tin từ người khác trong phòng đang mở và catch-up nhiều trang sau mất kết nối; không polling liên tục.
 
 ## Kiểm tra và chạy thử
 

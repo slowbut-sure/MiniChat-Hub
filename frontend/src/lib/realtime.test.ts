@@ -31,7 +31,57 @@ vi.mock('@microsoft/signalr', () => ({
 }))
 const session = (): Session => ({ user: { id: 'me', username: 'me' }, accessToken: 'unit-token', expiresAtUtc: new Date(Date.now() + 60_000).toISOString() })
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
-afterEach(async () => { clearSession(); await settle(); fake.handlers.clear(); fake.state = 'Disconnected'; vi.clearAllMocks() })
+afterEach(async () => { clearSession(); await settle(); fake.handlers.clear(); fake.state = 'Disconnected'; vi.clearAllMocks(); fake.start.mockReset(); vi.useRealTimers() })
+
+it('bounds initial-start backoff, prevents parallel loops and permits a manual retry', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const owner = session(); startSession(owner)
+  fake.start.mockRejectedValue(new Error('offline'))
+  const connection = new ChatConnection(owner)
+  connection.acquire(); await settle()
+  void connection.start(); void connection.start()
+  expect(fake.start).toHaveBeenCalledTimes(1)
+  for (const delay of [1000, 2000, 5000, 10000]) { await vi.advanceTimersByTimeAsync(delay); await settle() }
+  expect(fake.start).toHaveBeenCalledTimes(5)
+  expect(connection.getSnapshot()).toBe('Disconnected')
+  fake.start.mockResolvedValue(undefined)
+  await connection.start()
+  expect(fake.start).toHaveBeenCalledTimes(6)
+  expect(fake.handlers.size).toBe(2)
+})
+
+it('cancels scheduled retries and removes handlers when the token expires offline', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const owner = { ...session(), expiresAtUtc: new Date(Date.now() + 500).toISOString() }; startSession(owner)
+  fake.start.mockRejectedValue(new Error('offline'))
+  const connection = new ChatConnection(owner)
+  connection.acquire(); await settle()
+  await vi.advanceTimersByTimeAsync(20_000); await settle()
+  expect(fake.start).toHaveBeenCalledTimes(1)
+  expect(fake.handlers.size).toBe(0)
+  expect(connection.getSnapshot()).toBe('Disconnected')
+})
+
+it('ignores an old connection subscription ack when the selected room changes during reconnect', async () => {
+  const owner = session(); startSession(owner)
+  const connection = new ChatConnection(owner)
+  connection.acquire(); await settle()
+  let acknowledge: ((value: { success: boolean; error: null }) => void) | undefined
+  fake.invoke.mockImplementationOnce(() => new Promise(resolve => { acknowledge = resolve }))
+  const firstReady = vi.fn()
+  const release = connection.room('a', firstReady); await settle()
+  expect(firstReady).not.toHaveBeenCalledWith(true)
+  fake.state = 'Reconnecting'; fake.reconnecting()
+  release()
+  const nextReady = vi.fn()
+  connection.room('b', nextReady)
+  fake.state = 'Connected'; fake.reconnected()
+  acknowledge!({ success: true, error: null }); await settle()
+  expect(firstReady).not.toHaveBeenCalledWith(true)
+  expect(nextReady).toHaveBeenCalledWith(true)
+  expect(fake.invoke).toHaveBeenLastCalledWith('SubscribeRoom', 'b')
+  expect(fake.handlers.size).toBe(2)
+})
 
 it('settles StrictMode leases into one connection and stops/clears handlers on logout', async () => {
   const owner = session(); startSession(owner)
@@ -65,6 +115,7 @@ it('serializes room changes, filters messages and resubscribes only the active r
   fake.reconnecting(); expect(connection.getSnapshot()).toBe('Reconnecting')
   fake.reconnected(); await settle()
   expect(fake.invoke).toHaveBeenLastCalledWith('SubscribeRoom', 'b')
+  expect(fake.handlers.size).toBe(2)
   const revoked = vi.fn(); connection.onRevoked(revoked)
   fake.handlers.get('RoomAccessRevoked')!({ roomId: 'b' }); await settle()
   fake.handlers.get('MessageCreated')!({ roomId: 'b' })

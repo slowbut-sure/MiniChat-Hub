@@ -13,6 +13,9 @@ export class ChatConnection {
   private refs = 0
   private disposed = false
   private starting = false
+  private cancelDelay?: () => void
+  private epoch = 0
+  private roomReady?: (ready: boolean) => void
   private status: ConnectionStatus = 'Disconnected'
   private listeners = new Set<() => void>()
   private messages = new Set<(message: Message) => void>()
@@ -39,9 +42,9 @@ export class ChatConnection {
       if (this.valid() && message.roomId === this.desired && !this.blocked.has(message.roomId)) this.messages.forEach(listener => listener(message))
     })
     this.connection.on('RoomAccessRevoked', ({ roomId }: { roomId: string }) => this.revoke(roomId))
-    this.connection.onreconnecting(() => { if (this.valid()) { this.subscribed = null; this.setStatus('Reconnecting') } })
+    this.connection.onreconnecting(() => { if (this.valid()) { this.epoch++; this.roomReady?.(false); this.subscribed = null; this.setStatus('Reconnecting') } })
     this.connection.onreconnected(() => { if (this.valid()) { this.subscribed = null; this.setStatus('Connected'); this.sync() } })
-    this.connection.onclose(() => { this.subscribed = null; if (!this.disposed) this.setStatus('Disconnected') })
+    this.connection.onclose(() => { this.epoch++; this.roomReady?.(false); this.subscribed = null; if (!this.disposed && !this.starting) this.setStatus('Disconnected') })
   }
   private valid() { return !this.disposed && currentSession() === this.owner }
   private setStatus(value: ConnectionStatus) { this.status = value; this.listeners.forEach(listener => listener()) }
@@ -65,48 +68,66 @@ export class ChatConnection {
     this.setStatus('Connecting')
     try {
       await stopped
-      if (!this.valid() || !this.refs) return
-      await this.connection.start()
-      if (this.valid()) { this.setStatus('Connected'); this.sync() }
+      for (const delay of [0, 1000, 2000, 5000, 10000]) {
+        if (delay) await new Promise<void>(resolve => {
+          const timer = setTimeout(() => { this.cancelDelay = undefined; resolve() }, delay)
+          this.cancelDelay = () => { clearTimeout(timer); resolve() }
+        })
+        if (!this.valid() || !this.refs) return
+        try {
+          await this.connection.start()
+          if (this.valid()) { this.setStatus('Connected'); this.sync() }
+          return
+        } catch { if (!this.valid()) return }
+      }
+      if (this.valid()) this.setStatus('Disconnected')
     } catch { if (this.valid()) this.setStatus('Disconnected') }
     finally { this.starting = false }
   }
-  room(roomId: string) {
+  room(roomId: string, ready?: (ready: boolean) => void) {
+    this.roomReady?.(false)
+    this.roomReady = ready
     this.desired = roomId
     this.blocked.delete(roomId) // Explicitly opening again permits a fresh DB permission check.
     this.sync()
-    return () => { if (this.desired === roomId) { this.desired = null; this.sync() } }
+    if (this.subscribed === roomId && this.connection.state === HubConnectionState.Connected) ready?.(true)
+    return () => { if (this.roomReady === ready && this.desired === roomId) { ready?.(false); this.roomReady = undefined; this.desired = null; this.sync() } }
   }
   private revoke(roomId: string) {
     if (!this.valid()) return
     this.blocked.add(roomId)
-    if (this.desired === roomId) this.desired = null
+    if (this.desired === roomId) { this.roomReady?.(false); this.desired = null }
     this.revocations.forEach(listener => listener(roomId))
     this.sync()
   }
   private sync() {
+    const epoch = this.epoch
     this.queue = this.queue.then(async () => {
-      if (!this.valid() || this.connection.state !== HubConnectionState.Connected) return
+      if (!this.valid() || epoch !== this.epoch || this.connection.state !== HubConnectionState.Connected) return
       if (this.subscribed && this.subscribed !== this.desired) {
         const result = await this.connection.invoke<HubResult>('UnsubscribeRoom', this.subscribed)
+        if (epoch !== this.epoch || !this.valid()) return
         if (!result.success) throw new Error('unsubscribe_failed')
         this.subscribed = null
       }
       const room = this.desired
       if (room && this.subscribed !== room && !this.blocked.has(room)) {
         const result = await this.connection.invoke<HubResult>('SubscribeRoom', room)
-        if (result.success) this.subscribed = room
+        if (epoch !== this.epoch || !this.valid()) return
+        if (result.success) { this.subscribed = room; if (this.desired === room) this.roomReady?.(true) }
         else if (['room_not_found', 'membership_required'].includes(result.error?.code ?? '')) this.revoke(room)
         else throw new Error('subscribe_failed')
       }
     }).catch(async () => {
       // If group cleanup is uncertain, discard this transport rather than retain old groups.
-      if (this.valid()) { await this.connection.stop(); this.subscribed = null; this.setStatus('Disconnected') }
+      if (this.valid() && epoch === this.epoch && this.connection.state === HubConnectionState.Connected) { this.roomReady?.(false); await this.connection.stop(); this.subscribed = null; this.setStatus('Disconnected') }
     })
   }
   private dispose() {
     if (this.disposed) return
     this.disposed = true
+    this.cancelDelay?.(); this.cancelDelay = undefined
+    this.epoch++; this.roomReady?.(false); this.roomReady = undefined
     this.unsubscribeSession?.()
     this.desired = null; this.subscribed = null
     this.messages.clear(); this.revocations.clear(); this.blocked.clear()

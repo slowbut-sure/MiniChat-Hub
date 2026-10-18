@@ -23,6 +23,7 @@ builder.Services.AddSingleton<ConnectionRegistry>();
 builder.Services.AddSingleton<MiniChat.Application.Rooms.IRoomSubscriptions>(services => services.GetRequiredService<ConnectionRegistry>());
 builder.Services.AddScoped<ChatSubscriptions>();
 builder.Services.AddScoped<MiniChat.Application.Messages.IMessageEvents, SignalRMessageEvents>();
+builder.Services.AddScoped<MiniChat.Application.Notifications.INotificationEvents, SignalRNotificationEvents>();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddSingleton<IProblemDetailsWriter, ApiProblemWriter>();
 builder.Services.AddProblemDetails();

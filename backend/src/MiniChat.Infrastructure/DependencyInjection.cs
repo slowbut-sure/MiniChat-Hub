@@ -32,6 +32,8 @@ public static class DependencyInjection
         services.AddScoped<MiniChat.Application.Rooms.RoomService>();
         services.AddScoped<MiniChat.Application.Messages.IMessageStore, MessageStore>();
         services.AddScoped<MiniChat.Application.Messages.MessageService>();
+        services.AddScoped<MiniChat.Application.Notifications.INotificationStore, NotificationStore>();
+        services.AddScoped<MiniChat.Application.Notifications.NotificationService>();
         return services;
     }
 }

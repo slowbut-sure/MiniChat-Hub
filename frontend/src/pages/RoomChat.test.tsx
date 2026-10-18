@@ -25,7 +25,7 @@ function compose(content: string) { fireEvent.change(screen.getByLabelText('Tin 
 
 it.each(['event-first', 'response-first'])('reconciles pending with %s and sorts out-of-order events without duplicates', async order => {
   let deliver: ((message: Message) => void) | undefined
-  const realtime = { onMessage: (callback: (message: Message) => void) => { deliver = callback; return () => { deliver = undefined } }, room: () => () => {} }
+  const realtime = { onMessage: (callback: (message: Message) => void) => { deliver = callback; return () => { deliver = undefined } }, room: (roomId: string, ready?: (ready: boolean) => void) => { expect(roomId).toBe('a'); ready?.(true); return () => {} } }
   render(<RealtimeContext.Provider value={realtime}><RoomChat roomId="a" /></RealtimeContext.Provider>)
   await waitFor(() => expect(screen.getByLabelText('Tin nhắn')).toBeEnabled())
   let respond: ((response: Response) => void) | undefined
@@ -33,6 +33,7 @@ it.each(['event-first', 'response-first'])('reconciles pending with %s and sorts
   compose('official message'); fireEvent.click(screen.getByRole('button', { name: 'Gửi tin' }))
   const body = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as { clientMessageId: string }
   const saved = { ...message('3', 'official message'), clientMessageId: body.clientMessageId }
+  fetchMock.mockImplementation(async () => json(page([message('2'), saved])))
   if (order === 'event-first') {
     act(() => deliver!(saved))
     expect(screen.queryByText('Đang gửi…')).not.toBeInTheDocument()
@@ -41,7 +42,7 @@ it.each(['event-first', 'response-first'])('reconciles pending with %s and sorts
     await act(async () => { respond!(json(saved)) })
     act(() => deliver!(saved))
   }
-  act(() => { deliver!(message('2')); deliver!(saved); deliver!({ ...message('1', 'wrong room'), roomId: 'b' }) })
+  await act(async () => { deliver!(message('2')); deliver!(saved); deliver!({ ...message('1', 'wrong room'), roomId: 'b' }) })
   expect(screen.getAllByText('official message')).toHaveLength(1)
   expect(screen.queryByText('wrong room')).not.toBeInTheDocument()
   expect([...screen.getByRole('region', { name: 'Lịch sử tin nhắn' }).querySelectorAll('.message-content')].map(element => element.textContent)).toEqual(['message 2', 'official message'])

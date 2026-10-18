@@ -173,8 +173,8 @@ chứa placeholder khi cần cấu hình ở bước sau. Không log token, pass
 
 Các tài liệu mô tả đích thiết kế, không phải danh sách tính năng đã hoàn thành.
 Persistence, Identity store, Docker Compose và PostgreSQL Testcontainers đã có.
-Notification và Playwright
-sẽ được thực hiện theo các prompt sau.
+Mention notification backend và Playwright kiểm thử chat đã có.
+Giao diện notification sẽ được thực hiện theo prompt tiếp theo.
 
 Tin nhắn REST: xem [hợp đồng, transaction và cách chạy thử](docs/messages.md).
 
@@ -186,7 +186,9 @@ Frontend auth/phòng: [chạy local, session memory, routing và giới hạn](d
 
 Frontend chat REST: [lịch sử, composer, retry và cuộn](docs/frontend-messages.md).
 
-Frontend SignalR: [session connection, room events và reconnect cơ bản](docs/frontend-signalr.md).
+Mention notifications backend: [cú pháp, APIs, bảo mật preview và multi-tab events](docs/notifications.md).
+
+Frontend SignalR: [session connection, reconnect và message synchronization](docs/frontend-signalr.md).
 Kiểm tra bằng hai Chromium contexts: `./frontend/tests/run-live.ps1 -Browser`
 (cài Chromium trước với `npm exec playwright -- install chromium` trong frontend).
 

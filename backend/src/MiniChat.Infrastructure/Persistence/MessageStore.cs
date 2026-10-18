@@ -6,11 +6,14 @@ using MiniChat.Application.Messages;
 using MiniChat.Application.Persistence;
 using MiniChat.Application.Rooms;
 using MiniChat.Domain.Messages;
+using MiniChat.Domain.Notifications;
+using MiniChat.Application.Notifications;
+using Microsoft.AspNetCore.Identity;
 
 namespace MiniChat.Infrastructure.Persistence;
 
 public sealed class MessageStore(MiniChatDbContext db, RoomService rooms, IRoomSequenceAllocator sequences,
-    TimeProvider clock) : IMessageStore
+    TimeProvider clock, ILookupNormalizer normalizer) : IMessageStore
 {
     public async Task<SendMessageResult> SendAsync(Guid roomId, Guid senderId, MessageContent content, Guid clientMessageId, CancellationToken ct)
     {
@@ -45,8 +48,31 @@ public sealed class MessageStore(MiniChatDbContext db, RoomService rooms, IRoomS
         var stored = await Project(db.Messages.Where(item => item.SenderId == senderId && item.ClientMessageId == clientMessageId))
             .SingleAsync(ct);
         MessageService.EnsureSamePayload(stored, roomId, content);
+        List<RecipientNotification> notifications = [];
+        if (inserted == 1)
+        {
+            var names = Mentions.Parse(content.Value).Select(name => normalizer.NormalizeName(name)!).ToArray();
+            if (names.Length > 0)
+            {
+                // Row SHARE locks serialize recipient leave with this transaction. A leave
+                // already committed excludes that recipient; a later leave waits for commit.
+                var recipients = await db.RoomMembers.FromSqlInterpolated($"""
+                    SELECT m.* FROM "RoomMembers" m JOIN "AspNetUsers" u ON u."Id" = m."UserId"
+                    WHERE m."RoomId" = {roomId} AND m."UserId" <> {senderId}
+                      AND u."NormalizedUserName" = ANY ({names})
+                    ORDER BY m."UserId" FOR SHARE OF m
+                    """).AsNoTracking().ToListAsync(ct);
+                foreach (var member in recipients)
+                {
+                    var notification = new Notification(Guid.NewGuid(), member.UserId, roomId, stored.Id, stored.CreatedAtUtc);
+                    db.Notifications.Add(notification);
+                    notifications.Add(new(member.UserId, new(notification.Id, roomId, stored.Id, "mention", stored.CreatedAtUtc, null, null)));
+                }
+                await db.SaveChangesAsync(ct);
+            }
+        }
         await transaction.CommitAsync(ct);
-        return new(stored, inserted == 1);
+        return new(stored, inserted == 1) { Notifications = notifications };
     }
 
     public async Task<MessagePage> ReadAsync(Guid roomId, Guid callerId, MessageQuery request, CancellationToken ct)

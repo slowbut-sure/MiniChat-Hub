@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 
 test('two authenticated contexts receive messages once, switch groups and revoke access', async ({ browser, request }) => {
+  test.setTimeout(120_000)
   const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 10)
   const password = `A9${crypto.randomUUID()}`
   const users = [`owner_${suffix}`, `member_${suffix}`]
@@ -59,13 +60,28 @@ test('two authenticated contexts receive messages once, switch groups and revoke
     const login = await request.post('/api/auth/login', { data: { username: users[1], password } })
     const auth = await login.json() as { accessToken: string }
     const roomId = roomUrl.split('/').at(-1)
+    await contexts[0].setOffline(true)
+    await expect(owner.getByLabel('Trạng thái kết nối')).not.toHaveText('Connected', { timeout: 45_000 })
+    for (let index = 0; index < 55; index++) {
+      const response = await request.post(`/api/rooms/${roomId}/messages`, {
+        headers: { Authorization: `Bearer ${auth.accessToken}` },
+        data: { content: `Offline message ${index}`, clientMessageId: crypto.randomUUID() },
+      })
+      expect(response.status()).toBe(201)
+    }
+    await contexts[0].setOffline(false)
+    // Automatic retries may have exhausted while offline: manual retry uses the same manager.
+    if (await owner.getByRole('button', { name: 'Kết nối lại', exact: true }).isVisible()) await owner.getByRole('button', { name: 'Kết nối lại', exact: true }).click()
+    await expect(owner.getByLabel('Trạng thái kết nối')).toHaveText('Connected', { timeout: 45_000 })
+    await expect(owner.locator('.message-content')).toHaveCount(58, { timeout: 15_000 })
+    expect(sockets[0]).toBeGreaterThan(1)
     expect((await request.delete(`/api/rooms/${roomId}/membership`, { headers: { Authorization: `Bearer ${auth.accessToken}` } })).status()).toBe(204)
     await expect(member).toHaveURL(/\/chat$/)
     await expect(member.locator('.message-content')).toHaveCount(0)
     await expect(member.getByRole('navigation', { name: 'Phòng đã tham gia' }).getByText(`Private ${suffix}`)).toHaveCount(0)
     await owner.getByRole('button', { name: 'Đăng xuất' }).click()
     await member.getByRole('button', { name: 'Đăng xuất' }).click()
-    await expect.poll(() => closed).toEqual([1, 1])
+    await expect.poll(() => closed).toEqual(sockets)
     await expect(owner.locator('.message-content')).toHaveCount(0)
   } finally { await Promise.all(contexts.map(context => context.close())) }
 })

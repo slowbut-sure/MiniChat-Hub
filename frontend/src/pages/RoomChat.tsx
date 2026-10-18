@@ -5,6 +5,7 @@ import { mergeMessages } from '../lib/messages'
 import { useSession } from '../lib/session'
 import type { Message, MessagePage } from '../lib/types'
 import { useRealtime } from '../lib/realtimeContext'
+import { MessageSync } from '../lib/messageSync'
 
 interface PendingMessage { clientMessageId: string; content: string; status: 'sending' | 'failed'; error?: string }
 interface ScrollPosition { bottom: boolean; key?: string; offset: number }
@@ -24,6 +25,9 @@ function Conversation({ roomId }: { roomId: string }) {
   const [loaded, setLoaded] = useState(false)
   const [cursor, setCursor] = useState<string | null>(null)
   const [unseen, setUnseen] = useState(false)
+  const [syncBusy, setSyncBusy] = useState(false)
+  const [syncError, setSyncError] = useState('')
+  const synchronizer = useRef<MessageSync | null>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const position = useRef<ScrollPosition | null>(null)
   const lifetime = useRef<AbortController | null>(null)
@@ -39,12 +43,11 @@ function Conversation({ roomId }: { roomId: string }) {
     setMessages(old => mergeMessages(old, [message]))
     if (message.sender.id === session?.user.id) setPending(old => old.filter(item => item.clientMessageId !== message.clientMessageId))
   })
-  useEffect(() => {
-    if (!realtime) return
-    const off = realtime.onMessage(message => receive(message))
-    const release = realtime.room(roomId)
-    return () => { off(); release() }
-  }, [realtime, roomId])
+  const receivePage = useEffectEvent((page: MessagePage, initial: boolean) => {
+    if (initial) { position.current = { bottom: true, offset: 0 }; setCursor(page.nextBeforeSequence); setLoaded(true); setLoading(false) }
+    else if (page.items.some(message => !messages.some(old => old.id === message.id))) rememberScroll(true)
+    setMessages(old => mergeMessages(old, page.items))
+  })
 
   function nearBottom() {
     const element = scroll.current
@@ -74,18 +77,21 @@ function Conversation({ roomId }: { roomId: string }) {
   useEffect(() => {
     const controller = new AbortController()
     lifetime.current = controller
-    // Initial response belongs exclusively to this mounted room.
-    void api<MessagePage>(`${path}?limit=50`, { signal: controller.signal }).then(page => {
-      if (controller.signal.aborted) return
-      position.current = { bottom: true, offset: 0 }
-      setMessages(old => mergeMessages(old, page.items))
-      setCursor(page.nextBeforeSequence); setLoaded(true)
-    }).catch(failure => { if (!controller.signal.aborted && !isAborted(failure)) setError(errorText(failure)) })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
-    return () => controller.abort()
-  }, [path])
+    const sync = new MessageSync(roomId, {
+      page: (page, initial) => receivePage(page, initial),
+      message: message => receive(message),
+      state: (busy, failure) => { setSyncBusy(busy); setSyncError(failure); if (failure) setLoading(false) },
+    })
+    synchronizer.current = sync
+    const off = realtime?.onMessage(sync.event)
+    // Handler first, permission-checked subscription ack second, HTTP snapshot last.
+    const release = realtime?.room(roomId, sync.setReady)
+    if (!realtime) sync.setReady(true)
+    return () => { controller.abort(); sync.dispose(); off?.(); release?.() }
+  }, [realtime, roomId])
 
   async function loadHistory() {
+    if (!loaded) { synchronizer.current?.retry(); return }
     const controller = lifetime.current
     if (reading.current || loading || !controller || controller.signal.aborted) return
     reading.current = true
@@ -139,6 +145,8 @@ function Conversation({ roomId }: { roomId: string }) {
   // Pending rows are local attempts, never fabricated server messages.
   return <section className="chat-panel" aria-label="Trò chuyện">
     <div className="history-controls">
+      {syncBusy && <p role="status">Đang đồng bộ tin nhắn…</p>}
+      {syncError && <p role="alert" className="error">{syncError} <button disabled={syncBusy} onClick={() => synchronizer.current?.retry()}>Thử lại đồng bộ</button></p>}
       {(cursor || !loaded) && <button disabled={loading} onClick={() => void loadHistory()}>{loading ? 'Đang tải tin…' : loaded ? 'Tải tin cũ hơn' : 'Thử lại lịch sử'}</button>}
       {error && <p role="alert" className="error">{error} {loaded && <button disabled={loading} onClick={() => void loadHistory()}>Thử lại lịch sử</button>}</p>}
     </div>

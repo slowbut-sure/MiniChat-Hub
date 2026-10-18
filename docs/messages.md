@@ -1,6 +1,6 @@
 # Tin nhắn REST
 
-Đã triển khai POST/GET `/api/rooms/{roomId}/messages`, cần Bearer JWT và membership hiện tại trong database. SignalR MessageCreated đã được tích hợp sau commit, xem [signalr.md](signalr.md). Chưa tạo notification hoặc xử lý mention. OpenAPI Development có request/response và Bearer security cho hai operation.
+Đã triển khai POST/GET `/api/rooms/{roomId}/messages`, cần Bearer JWT và membership hiện tại trong database. SignalR MessageCreated đã được tích hợp sau commit, xem [signalr.md](signalr.md). Mention notification được lưu cùng transaction và phát sau commit, xem [notifications.md](notifications.md). OpenAPI Development có request/response và Bearer security cho hai operation.
 
 ## Gửi
 
