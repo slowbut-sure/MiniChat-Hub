@@ -180,3 +180,5 @@ sẽ được thực hiện theo các prompt sau.
 Tin nhắn REST: xem [hợp đồng, transaction và cách chạy thử](docs/messages.md).
 
 SignalR: xem [Hub, JWT, lỗi publish và giới hạn một instance](docs/signalr.md).
+
+Connection lifecycle: [multi-tab, disconnect, thu hồi quyền và partial failure](docs/connection-lifecycle.md).

@@ -34,3 +34,5 @@ Leave của owner trả 409 `owner_cannot_leave`. Leave của non-member/missing
 5. Chạy `dotnet test backend/MiniChat.slnx --configuration Release` (Docker Linux containers phải hoạt động). Test dùng migrations và PostgreSQL Testcontainers thật, không dùng dữ liệu giả.
 
 Chưa có UI phòng, remove member, chuyển owner hoặc xóa phòng. Không thay đổi package hay schema trong bước này.
+
+Leave hiện phát RoomAccessRevoked tới mọi tab của user. Cleanup/event lỗi trả 503 dù membership có thể đã xóa; xem [connection lifecycle](connection-lifecycle.md).

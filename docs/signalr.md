@@ -6,6 +6,7 @@ Hub `/hubs/chat` yêu cầu JWT. Application định nghĩa `IMessageEvents`; Ap
 | --- | --- | --- |
 | SubscribeRoom | Một UUID roomId | Kiểm tra RoomMember trong database, rồi thêm connection vào group server tạo |
 | UnsubscribeRoom | Một UUID roomId | Gỡ chính connection; không xóa membership |
+| RoomAccessRevoked | `{roomId}` | Thông báo thu hồi tới mọi tab của user; xem [lifecycle](connection-lifecycle.md) |
 | MessageCreated | MessageDto | Phát tới group phòng sau khi lưu tin mới đã commit |
 
 Client invoke `SubscribeRoom`, `roomId` (UUID string), không truyền object chứa roomId hoặc tên group. Group được server tạo `room:{roomId:D}`. Response method là `{success, data: {roomId} hoặc null, error: {code, message, traceId} hoặc null}`. Public non-member trả membership_required; private non-member/missing trả cùng room_not_found; UUID empty trả validation_failed. Lỗi vận hành trả service_unavailable với thông báo chung. Sai kiểu argument/không có method được SignalR trả transport invocation error an toàn; detailed errors tắt.
@@ -54,7 +55,7 @@ SignalR send thành công không phải xác nhận client đã xử lý. Không
 
 Registry chỉ nằm trong memory và giữ connection → user/rooms/abort. Một gate dùng chung cho subscribe, unsubscribe, disconnect và REST leave, ngăn subscribe kiểm tra quyền cũ rồi thêm group sau leave. Gate toàn instance là lựa chọn đơn giản, có giới hạn throughput khi nhiều subscription/leave đồng thời; không giữ transaction DB khi gọi SignalR.
 
-REST leave giữ gate, xóa membership rồi gỡ tất cả connection của user khỏi group phòng. Cleanup sau delete không phụ thuộc request cancellation. Nếu remove group lỗi/timeout, abort connection bị ảnh hưởng, không để connection tiếp tục nhận event khi đã biết mất quyền. Unsubscribe chỉ gỡ một connection. Event in-flight trước cleanup có thể đến muộn; UI phải bỏ qua phòng đã rời. Connection mới/reconnect không tự có room subscription.
+REST leave giữ gate, xóa membership rồi gỡ tất cả connection của user khỏi group phòng. Cleanup sau delete không phụ thuộc request cancellation. Nếu remove group lỗi/timeout, yêu cầu abort connection bị ảnh hưởng, giữ entry đến disconnect/cleanup và trả 503 subscription_cleanup_failed. Không coi yêu cầu abort là cleanup đã hoàn tất. Lỗi phát RoomAccessRevoked trả 503 revocation_event_failed sau khi membership/group đã thu hồi; xem [lifecycle](connection-lifecycle.md). Unsubscribe chỉ gỡ một connection. Event in-flight trước cleanup có thể đến muộn; UI phải bỏ qua phòng đã rời. Connection mới/reconnect không tự có room subscription.
 
 Restart mất registry/group. Chỉ hỗ trợ **một backend instance**, không backplane/Redis/multi-replica. Thay đổi membership trực tiếp bằng SQL ngoài luồng API không được registry quan sát; mọi thao tác membership của ứng dụng phải đi qua use case. Không lưu Connection entity.
 

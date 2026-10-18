@@ -2,7 +2,7 @@
 
 Hub endpoint `/hubs/chat`, yêu cầu JWT hợp lệ. JSON payload camelCase, DTO và timestamp/sequence theo [REST](api-contracts.md). Tên method/event giữ chính xác PascalCase bên dưới. Server đóng connection khi JWT hết hạn; client đăng nhập lại, không có refresh token.
 
-Triển khai hiện tại: [signalr.md](signalr.md). Chỉ MessageCreated đã có; NotificationCreated/NotificationRead và frontend catch-up bên dưới là thiết kế cho bước sau.
+Triển khai hiện tại: [signalr.md](signalr.md). MessageCreated và RoomAccessRevoked đã có; NotificationCreated/NotificationRead và frontend catch-up bên dưới là thiết kế cho bước sau.
 
 ## Client → server
 
@@ -19,13 +19,14 @@ Hub không có `SendMessage`, `JoinRoom`, `LeaveRoom` hoặc thao tác lưu busi
 
 | Event | Payload | Đích | Khi phát |
 | --- | --- | --- | --- |
+| `RoomAccessRevoked` | `{roomId}` | Tất cả connection của user rời phòng | Sau delete membership và thử cleanup; có thể lặp khi retry |
 | `MessageCreated` | `MessageDto` | `room:{roomId:D}` | Sau commit message mới |
 | `NotificationCreated` | `NotificationDto` | `user:{recipientId:D}` | Sau commit notification mention mới |
 | `NotificationRead` | `{notificationId, readAtUtc}` | `user:{recipientId:D}` | Sau commit thay đổi unread → read |
 
 Server tạo group từ UUID chuẩn lowercase dạng D. User group (dự kiến cho notification) được tạo từ principal khi connection mở, gồm các tab/thiết bị của user trên instance. Room group chỉ gồm connection đã gọi SubscribeRoom thành công. Người gửi chỉ nhận MessageCreated qua Hub nếu đã subscribe; REST luôn trả MessageDto khi lưu thành công. Gửi retry hoặc đánh dấu notification đã đọc lại không phát thêm event.
 
-Không có event membership/presence ở bản đầu. Phòng mới được owner thêm vào xuất hiện khi client refresh danh sách hoặc đối soát định kỳ. User group không mang nội dung message; không cần subscribe room để nhận notification của chính mình.
+Có RoomAccessRevoked khi rời phòng; chưa có event presence hoặc thêm membership. Phòng mới được owner thêm vào xuất hiện khi client refresh danh sách hoặc đối soát định kỳ. User group không mang nội dung message; không cần subscribe room để nhận notification của chính mình.
 
 ## Luồng bình thường
 

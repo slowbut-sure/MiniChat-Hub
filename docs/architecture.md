@@ -108,3 +108,5 @@ Restart mất group/registry; client phải subscribe và đồng bộ lại. Ch
 Ghi tin trong cùng phòng bị tuần tự hóa tại khóa row: phù hợp portfolio, có thể thành điểm nghẽn cho phòng rất đông. Notification delivery không bền vững qua SignalR; REST là đường phục hồi. Không cam kết tổng thứ tự event, delivery đúng một lần, presence hay uptime liên tục. Chưa có chính sách retention; dữ liệu tăng theo sử dụng.
 
 Khi triển khai cần test PostgreSQL concurrent sends/retries, rollback, send-vs-leave, mention uniqueness; test Hub subscribe-vs-leave, JWT expiry, group cleanup, cross-user access; E2E reconnect/catch-up và dedup REST-event. Đây là kế hoạch kiểm thử, chưa phải kết quả đã chạy.
+
+Chi tiết lifecycle đã triển khai, chỉ mục user/connection và ý nghĩa 503 khi thu hồi chưa hoàn tất: [connection-lifecycle.md](connection-lifecycle.md).

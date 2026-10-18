@@ -15,7 +15,7 @@ Auth đã triển khai tại `/api/auth`, xem [auth.md](auth.md). Phòng đã tr
 | GET | `/api/rooms/{roomId}` | — | `200 RoomDto`; chỉ member |
 | POST | `/api/rooms/{roomId}/join` | Không body | `204`; chỉ public, idempotent |
 | POST | `/api/rooms/{roomId}/members` | `{username}` | `204`; owner của private, idempotent |
-| DELETE | `/api/rooms/{roomId}/membership` | — | `204`; leave, owner bị chặn |
+| DELETE | `/api/rooms/{roomId}/membership` | — | `204`; owner bị chặn; partial failure `503`, xem [lifecycle](connection-lifecycle.md) |
 | GET | `/api/rooms/{roomId}/members` | `cursor?, limit?` | `200 CursorPage<MemberDto>`; chỉ member |
 | POST | `/api/rooms/{roomId}/messages` | `{content, clientMessageId}` | `201 MessageDto`; retry trả `200 MessageDto` cũ |
 | GET | `/api/rooms/{roomId}/messages` | `beforeSequence?` hoặc `afterSequence?`, `throughSequence?`, `limit?` | `200 MessagePage` |
@@ -90,6 +90,6 @@ Lỗi REST trả `application/problem+json`, gồm `type`, `title`, `status`, `d
 | 403 | `membership_required`, `owner_required` |
 | 404 | `room_not_found`, `user_not_found`, `notification_not_found` |
 | 409 | `username_taken`, `owner_cannot_leave`, `private_room_required`, `idempotency_conflict` |
-| 500 / 503 | `internal_error` / `service_unavailable` |
+| 500 / 503 | `internal_error` / `service_unavailable`, `subscription_cleanup_failed`, `revocation_event_failed` |
 
 Không trả stack trace, SQL, connection string, token, password hoặc echo content vào error/log. Middleware chuẩn hóa cả auth/model-binding errors về ProblemDetails; response không body của Hub handshake không thuộc REST contract này.

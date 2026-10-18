@@ -290,11 +290,14 @@ public sealed class SignalRTests(PostgresFixture database) : IClassFixture<Postg
         await connection.StartAsync();
         await Subscribe(connection, room);
         using var leave = await memberClient.DeleteAsync($"/api/rooms/{room}/membership");
-        Assert.Equal(HttpStatusCode.NoContent, leave.StatusCode);
+        // Abort is a fallback request, not proof that every cleanup operation succeeded.
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, leave.StatusCode);
+        var error = await leave.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("subscription_cleanup_failed", error.GetProperty("code").GetString());
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await using var db = database.CreateContext();
         Assert.False(await db.RoomMembers.AnyAsync(m => m.RoomId == room && m.UserId == member.Id));
-        Assert.Contains(original.Logs.Entries, line => line.Contains("connection aborted"));
+        Assert.Contains(original.Logs.Entries, line => line.Contains("abort requested"));
         Assert.DoesNotContain(original.Logs.Entries, line => line.Contains(FailingPublication.Secret));
     }
 
@@ -308,5 +311,213 @@ public sealed class SignalRTests(PostgresFixture database) : IClassFixture<Postg
         : DefaultHubLifetimeManager<ChatHub>(logger)
     {
         public override Task SendGroupAsync(string groupName, string methodName, object?[] args, CancellationToken cancellationToken = default) => failure.Publish(args);
+    }
+    private static Channel<RoomAccessRevokedDto> Revocations(HubConnection connection)
+    {
+        var events = Channel.CreateUnbounded<RoomAccessRevokedDto>();
+        connection.On<RoomAccessRevokedDto>("RoomAccessRevoked", value => events.Writer.TryWrite(value));
+        return events;
+    }
+
+    [Fact]
+    public async Task Disconnect_RemovesOnlyThatTab_LeaveNotifiesAllRemainingTabsIncludingUnsubscribed()
+    {
+        await using var factory = new ApiFactory(database.ConnectionString);
+        var owner = await User(factory);
+        var member = await User(factory);
+        using var ownerClient = owner.Client;
+        using var client = member.Client;
+        var room = await Room(ownerClient);
+        using var join = await client.PostAsync($"/api/rooms/{room}/join", null);
+        Assert.Equal(HttpStatusCode.NoContent, join.StatusCode);
+        await using var first = Connection(factory, member.Token);
+        await using var second = Connection(factory, member.Token);
+        await using var idleTab = Connection(factory, member.Token);
+        await using var otherUser = Connection(factory, owner.Token);
+        var secondEvents = Events(second);
+        var revokedSecond = Revocations(second);
+        var revokedIdle = Revocations(idleTab);
+        var revokedOther = Revocations(otherUser);
+        await Task.WhenAll(first.StartAsync(), second.StartAsync(), idleTab.StartAsync(), otherUser.StartAsync());
+        await Subscribe(first, room);
+        await Subscribe(second, room);
+        await first.StopAsync();
+        using var sent = await Send(ownerClient, room, Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        await Receive(secondEvents);
+        using var leave = await client.DeleteAsync($"/api/rooms/{room}/membership");
+        Assert.Equal(HttpStatusCode.NoContent, leave.StatusCode);
+        Assert.Equal(room, (await revokedSecond.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10))).RoomId);
+        Assert.Equal(room, (await revokedIdle.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10))).RoomId);
+        using (var timeout = new CancellationTokenSource(300))
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await revokedOther.Reader.ReadAsync(timeout.Token));
+        using var deniedRead = await client.GetAsync($"/api/rooms/{room}/messages");
+        using var deniedSend = await Send(client, room, Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.Forbidden, deniedRead.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, deniedSend.StatusCode);
+        await first.StartAsync();
+        Assert.False((await first.InvokeAsync<SubscriptionResult>("SubscribeRoom", room)).Success);
+        using var after = await Send(ownerClient, room, Guid.NewGuid());
+        await NoEvent(secondEvents);
+    }
+
+    [Fact]
+    public async Task RevocationEventFailure_Returns503ButMembershipAndGroupsAreRevoked_RetryNotifies()
+    {
+        await using var original = new ApiFactory(database.ConnectionString);
+        var fault = new RevocationFault();
+        await using var factory = original.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<HubLifetimeManager<ChatHub>>(sp => new RevocationLifetimeManager(
+                sp.GetRequiredService<ILogger<DefaultHubLifetimeManager<ChatHub>>>(), fault))));
+        var owner = await User(factory);
+        var member = await User(factory);
+        using var ownerClient = owner.Client;
+        using var client = member.Client;
+        var room = await Room(ownerClient);
+        using var join = await client.PostAsync($"/api/rooms/{room}/join", null);
+        Assert.Equal(HttpStatusCode.NoContent, join.StatusCode);
+        await using var connection = Connection(factory, member.Token);
+        var messages = Events(connection);
+        var revoked = Revocations(connection);
+        await connection.StartAsync();
+        await Subscribe(connection, room);
+        using var leave = await client.DeleteAsync($"/api/rooms/{room}/membership");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, leave.StatusCode);
+        var error = await leave.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("revocation_event_failed", error.GetProperty("code").GetString());
+        using var denied = await client.GetAsync($"/api/rooms/{room}/messages");
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        using var sent = await Send(ownerClient, room, Guid.NewGuid());
+        await NoEvent(messages);
+        Assert.False((await connection.InvokeAsync<SubscriptionResult>("SubscribeRoom", room)).Success);
+        using var retry = await client.DeleteAsync($"/api/rooms/{room}/membership");
+        Assert.Equal(HttpStatusCode.NoContent, retry.StatusCode);
+        Assert.Equal(room, (await revoked.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10))).RoomId);
+        Assert.DoesNotContain(original.Logs.Entries, line => line.Contains(FailingPublication.Secret));
+    }
+
+    private sealed class RevocationFault { public bool FailNext { get; set; } = true; }
+    private sealed class RevocationLifetimeManager(ILogger<DefaultHubLifetimeManager<ChatHub>> logger, RevocationFault fault)
+        : DefaultHubLifetimeManager<ChatHub>(logger)
+    {
+        public override Task SendConnectionsAsync(IReadOnlyList<string> connectionIds, string methodName, object?[] args, CancellationToken cancellationToken = default)
+        {
+            if (methodName == "RoomAccessRevoked" && fault.FailNext)
+            {
+                fault.FailNext = false;
+                throw new InvalidOperationException(FailingPublication.Secret);
+            }
+            return base.SendConnectionsAsync(connectionIds, methodName, args, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task SubscribeBlockedInGroupAdd_LeaveWaitsThenRemovesTheNewSubscription()
+    {
+        await using var original = new ApiFactory(database.ConnectionString);
+        var barrier = new SubscriptionBarrier();
+        await using var factory = original.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<HubLifetimeManager<ChatHub>>(sp => new BlockingAddLifetimeManager(
+                sp.GetRequiredService<ILogger<DefaultHubLifetimeManager<ChatHub>>>(), barrier))));
+        var owner = await User(factory);
+        var member = await User(factory);
+        using var ownerClient = owner.Client;
+        using var client = member.Client;
+        var room = await Room(ownerClient);
+        using var join = await client.PostAsync($"/api/rooms/{room}/join", null);
+        Assert.Equal(HttpStatusCode.NoContent, join.StatusCode);
+        await using var connection = Connection(factory, member.Token);
+        var messages = Events(connection);
+        var revoked = Revocations(connection);
+        await connection.StartAsync();
+        var subscribing = connection.InvokeAsync<SubscriptionResult>("SubscribeRoom", room);
+        await barrier.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var leaving = client.DeleteAsync($"/api/rooms/{room}/membership");
+        barrier.Release.TrySetResult();
+        Assert.True((await subscribing).Success);
+        using var leave = await leaving;
+        Assert.Equal(HttpStatusCode.NoContent, leave.StatusCode);
+        Assert.Equal(room, (await revoked.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10))).RoomId);
+        Assert.False((await connection.InvokeAsync<SubscriptionResult>("SubscribeRoom", room)).Success);
+        using var sent = await Send(ownerClient, room, Guid.NewGuid());
+        await NoEvent(messages);
+    }
+
+    private sealed class SubscriptionBarrier
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+    private sealed class BlockingAddLifetimeManager(ILogger<DefaultHubLifetimeManager<ChatHub>> logger, SubscriptionBarrier barrier)
+        : DefaultHubLifetimeManager<ChatHub>(logger)
+    {
+        public override async Task AddToGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default)
+        {
+            barrier.Entered.TrySetResult();
+            await barrier.Release.Task.WaitAsync(cancellationToken);
+            await base.AddToGroupAsync(connectionId, groupName, cancellationToken);
+        }
+    }
+    [Fact]
+    public async Task AbortFailure_RetainsEntryForRetry_AndDoesNotSkipOtherTabs()
+    {
+        await using var original = new ApiFactory(database.ConnectionString);
+        await using var factory = original.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<HubLifetimeManager<ChatHub>>(sp => new BrokenConnectionLifetimeManager(
+                sp.GetRequiredService<ILogger<DefaultHubLifetimeManager<ChatHub>>>()))));
+        var owner = await User(factory);
+        var member = await User(factory);
+        using var ownerClient = owner.Client;
+        using var client = member.Client;
+        var room = await Room(ownerClient);
+        using var join = await client.PostAsync($"/api/rooms/{room}/join", null);
+        Assert.Equal(HttpStatusCode.NoContent, join.StatusCode);
+        using var scope = factory.Services.CreateScope();
+        var subscriptions = scope.ServiceProvider.GetRequiredService<ChatSubscriptions>();
+        var broken = new BrokenCallerContext(member.Id);
+        await subscriptions.ConnectAsync(broken);
+        Assert.True((await subscriptions.SubscribeAsync(broken, room)).Success);
+        await using var connection = Connection(factory, member.Token);
+        var revoked = Revocations(connection);
+        var messages = Events(connection);
+        await connection.StartAsync();
+        await Subscribe(connection, room);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            using var leave = await client.DeleteAsync($"/api/rooms/{room}/membership");
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, leave.StatusCode);
+            Assert.Equal(room, (await revoked.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10))).RoomId);
+        }
+        Assert.Equal(2, broken.AbortAttempts);
+        using var sent = await Send(ownerClient, room, Guid.NewGuid());
+        await NoEvent(messages);
+        await subscriptions.DisconnectAsync(broken.ConnectionId);
+        await subscriptions.DisconnectAsync(broken.ConnectionId); // Duplicate callback is harmless.
+        using var retry = await client.DeleteAsync($"/api/rooms/{room}/membership");
+        Assert.Equal(HttpStatusCode.NoContent, retry.StatusCode);
+        Assert.DoesNotContain(original.Logs.Entries, line => line.Contains(FailingPublication.Secret));
+    }
+
+    private sealed class BrokenCallerContext(Guid userId) : HubCallerContext
+    {
+        public override string ConnectionId => "broken-connection";
+        public override string UserIdentifier => userId.ToString("D");
+        public override ClaimsPrincipal User { get; } = new(new ClaimsIdentity());
+        public override IDictionary<object, object?> Items { get; } = new Dictionary<object, object?>();
+        public override Microsoft.AspNetCore.Http.Features.IFeatureCollection Features { get; } = new Microsoft.AspNetCore.Http.Features.FeatureCollection();
+        public override CancellationToken ConnectionAborted => CancellationToken.None;
+        public int AbortAttempts { get; private set; }
+        public override void Abort()
+        {
+            AbortAttempts++;
+            throw new InvalidOperationException(FailingPublication.Secret);
+        }
+    }
+    private sealed class BrokenConnectionLifetimeManager(ILogger<DefaultHubLifetimeManager<ChatHub>> logger)
+        : DefaultHubLifetimeManager<ChatHub>(logger)
+    {
+        public override Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) =>
+            connectionId == "broken-connection" ? Task.FromException(new InvalidOperationException(FailingPublication.Secret))
+                : base.RemoveFromGroupAsync(connectionId, groupName, cancellationToken);
     }
 }

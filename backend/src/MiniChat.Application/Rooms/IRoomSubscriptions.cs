@@ -4,5 +4,5 @@ namespace MiniChat.Application.Rooms;
 public interface IRoomSubscriptions
 {
     ValueTask<IAsyncDisposable> EnterAsync(CancellationToken ct);
-    Task RevokeAsync(Guid roomId, Guid userId);
+    Task RevokeAsync(Guid roomId, Guid userId, bool notify);
 }

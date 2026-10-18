@@ -61,6 +61,7 @@ public sealed class RoomsController(RoomService rooms) : ControllerBase
     }
 
     [HttpDelete("{roomId:guid}/membership")]
+    [ProducesResponseType<ProblemDetails>(503)]
     [ProducesResponseType(204)]
     public async Task<IActionResult> Leave(Guid roomId, CancellationToken ct)
     {

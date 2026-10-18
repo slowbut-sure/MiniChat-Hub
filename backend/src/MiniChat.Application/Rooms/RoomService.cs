@@ -33,6 +33,7 @@ public sealed class RoomService(IRoomStore store, TimeProvider clock, IRoomSubsc
 
     public async Task JoinAsync(Guid roomId, Guid caller, CancellationToken ct)
     {
+        await using var gate = await subscriptions.EnterAsync(ct);
         var access = await VisibleAsync(roomId, caller, ct);
         if (access.Room.Visibility != RoomVisibility.Public) throw new RoomFailure("private_join_forbidden");
         await store.AddMemberAsync(new RoomMember(roomId, caller, clock.GetUtcNow().UtcDateTime), ct);
@@ -40,6 +41,7 @@ public sealed class RoomService(IRoomStore store, TimeProvider clock, IRoomSubsc
 
     public async Task AddMemberAsync(Guid roomId, Guid caller, string username, CancellationToken ct)
     {
+        await using var gate = await subscriptions.EnterAsync(ct);
         var access = await RequireMemberAsync(roomId, caller, ct);
         if (access.Room.OwnerId != caller) throw new RoomFailure("owner_required");
         if (access.Room.Visibility != RoomVisibility.Private) throw new RoomFailure("private_room_required");
@@ -52,12 +54,17 @@ public sealed class RoomService(IRoomStore store, TimeProvider clock, IRoomSubsc
         await using var gate = await subscriptions.EnterAsync(ct);
         var access = await store.FindAsync(roomId, caller, ct);
         if (access?.Room.OwnerId == caller) throw new RoomFailure("owner_cannot_leave");
-        try { await store.RemoveMemberAsync(roomId, caller, ct); }
+        var deleted = false;
+        try
+        {
+            await store.RemoveMemberAsync(roomId, caller, ct);
+            deleted = true;
+        }
         finally
         {
             // A canceled command can have an uncertain commit outcome. Fail closed for subscriptions
             // even then; a still-member caller can subscribe again after this gate is released.
-            await subscriptions.RevokeAsync(roomId, caller);
+            await subscriptions.RevokeAsync(roomId, caller, notify: deleted);
         }
     }
 
