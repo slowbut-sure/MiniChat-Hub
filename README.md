@@ -93,8 +93,7 @@ npm test
 npm run dev
 ```
 
-Mở [trang khởi động](http://localhost:5173). Frontend hiện chỉ hiển thị giới thiệu,
-không gọi backend, không có dữ liệu chat giả. `npm run preview` phục vụ bản build
+Mở [frontend](http://localhost:5173). Đăng ký/đăng nhập và quản lý phòng dùng backend thật qua Vite proxy /api tới localhost:5080. Reload yêu cầu đăng nhập lại; token chỉ ở memory. `npm run preview` phục vụ bản build
 tại `http://localhost:4173`; `npm run test:watch` chạy Vitest trong chế độ watch.
 Vitest dùng jsdom + React Testing Library; đây không phải kiểm thử trình duyệt E2E.
 
@@ -116,7 +115,7 @@ test results để upload. Thiếu file TRX sau khi chạy test cũng được b
 
 Frontend cài Node từ `.nvmrc` và npm từ `packageManager` trong `frontend/package.json`,
 rồi chạy `npm ci`, lint, typecheck, build và `npm test`. Repository đã có test
-`frontend/src/App.test.tsx` kiểm tra trang khởi động bằng Vitest/React Testing Library.
+`frontend/src/App.test.tsx` kiểm tra auth, protected route, expiry và room pagination bằng Vitest/React Testing Library.
 Không dùng `--passWithNoTests`: mất test hoặc test lỗi sẽ làm job thất bại.
 
 Sau khi cài đúng SDK/Node/npm ở phần yêu cầu môi trường, chạy tại root:
@@ -182,3 +181,5 @@ Tin nhắn REST: xem [hợp đồng, transaction và cách chạy thử](docs/me
 SignalR: xem [Hub, JWT, lỗi publish và giới hạn một instance](docs/signalr.md).
 
 Connection lifecycle: [multi-tab, disconnect, thu hồi quyền và partial failure](docs/connection-lifecycle.md).
+
+Frontend auth/phòng: [chạy local, session memory, routing và giới hạn](docs/frontend-auth-rooms.md).
