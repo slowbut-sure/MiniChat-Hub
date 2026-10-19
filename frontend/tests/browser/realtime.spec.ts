@@ -1,6 +1,7 @@
+import { captureFailure } from './support'
 import { test, expect } from '@playwright/test'
 
-test('two authenticated contexts receive messages once, switch groups and revoke access', async ({ browser, request }) => {
+test('two authenticated contexts receive messages once, switch groups and revoke access', async ({ browser, request }, testInfo) => {
   test.setTimeout(120_000)
   const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 10)
   const password = `A9${crypto.randomUUID()}`
@@ -83,5 +84,6 @@ test('two authenticated contexts receive messages once, switch groups and revoke
     await member.getByRole('button', { name: 'Đăng xuất' }).click()
     await expect.poll(() => closed).toEqual(sockets)
     await expect(owner.locator('.message-content')).toHaveCount(0)
-  } finally { await Promise.all(contexts.map(context => context.close())) }
+  } catch (error) { await captureFailure(contexts, testInfo); throw error }
+  finally { await Promise.all(contexts.map(context => context.close())) }
 })

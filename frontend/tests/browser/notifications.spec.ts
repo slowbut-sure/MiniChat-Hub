@@ -1,6 +1,7 @@
+import { captureFailure } from './support'
 import { test, expect } from '@playwright/test'
 
-test('notification badge, old-message navigation and read synchronization across two contexts', async ({ browser, request }) => {
+test('notification badge, old-message navigation and read synchronization across two contexts', async ({ browser, request }, testInfo) => {
   test.setTimeout(120_000)
   const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 10)
   const password = `Az9_${crypto.randomUUID()}`
@@ -60,5 +61,6 @@ test('notification badge, old-message navigation and read synchronization across
     await pages[1].getByRole('button', { name: /Bạn được nhắc trong phòng/ }).first().click()
     await expect(pages[1].getByRole('alert')).toContainText('không còn quyền')
     await expect(pages[1].getByText(`@${member} target`, { exact: true })).toHaveCount(0)
-  } finally { await Promise.all(contexts.map(context => context.close())) }
+  } catch (error) { await captureFailure(contexts, testInfo); throw error }
+  finally { await Promise.all(contexts.map(context => context.close())) }
 })

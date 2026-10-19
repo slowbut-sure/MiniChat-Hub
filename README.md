@@ -200,3 +200,5 @@ Script dùng database riêng và tự dọn sau kiểm thử. Các kiểm tra fr
 Typing indicator qua SignalR: xem [thiết kế và cách kiểm tra](docs/typing.md). Không lưu database, tự hết hạn và tổng hợp nhiều tab theo user.
 
 Presence theo phòng: xem [thiết kế, giới hạn timeout và cách thử](docs/presence.md).
+
+Kiểm thử Kestrel/WebSocket thật và browser E2E, CI và failure artifacts: [hướng dẫn chạy](docs/end-to-end-tests.md).

@@ -1,6 +1,7 @@
+import { captureFailure } from './support'
 import { test, expect } from '@playwright/test'
 
-test('room presence and typing use real SignalR and clean up on disconnect', async ({ browser, request }) => {
+test('room presence and typing use real SignalR and clean up on disconnect', async ({ browser, request }, testInfo) => {
   const suffix = crypto.randomUUID().replaceAll('-', '').slice(0, 10)
   const names = [`typing_a_${suffix}`, `typing_b_${suffix}`]
   const password = `Az9_${crypto.randomUUID()}`
@@ -39,5 +40,6 @@ test('room presence and typing use real SignalR and clean up on disconnect', asy
     await pages[0].close()
     await expect(pages[1].getByLabel('Presence trong phòng')).toContainText('(1)')
     await expect(pages[1].getByLabel('Presence trong phòng')).not.toContainText(names[0])
-  } finally { await Promise.all(contexts.map(context => context.close())) }
+  } catch (error) { await captureFailure(contexts, testInfo); throw error }
+  finally { await Promise.all(contexts.map(context => context.close())) }
 })
