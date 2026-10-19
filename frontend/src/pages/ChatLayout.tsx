@@ -5,6 +5,7 @@ import { usePage } from '../lib/usePage'
 import type { Room } from '../lib/types'
 import { ChatConnection } from '../lib/realtime'
 import { RealtimeContext } from '../lib/realtimeContext'
+import NotificationBell from './NotificationBell'
 
 
 function JoinedRooms() {
@@ -43,7 +44,7 @@ export default function ChatLayout() {
       <div className="account"><span className="avatar" aria-hidden="true">{session?.user.username.slice(0, 1).toUpperCase()}</span>
         <div><strong>{session?.user.username}</strong><small>Đã đăng nhập</small></div><button onClick={() => clearSession()} aria-label="Đăng xuất">Thoát</button></div>
     </aside>
-    <div className="workspace-main"><header className="topbar"><span className="connection" role="status" aria-label="Trạng thái kết nối"><i />{status}</span>{status === 'Disconnected' && <button onClick={() => void connection.start()}>Kết nối lại</button>}<span className="notification" role="img" aria-label="Thông báo chưa được bật" title="Thông báo chưa được bật"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></svg><span>Thông báo · Sắp có</span></span></header>
+    <div className="workspace-main"><header className="topbar"><span className="connection" role="status" aria-label="Trạng thái kết nối"><i />{status}</span>{status === 'Disconnected' && <button onClick={() => void connection.start()}>Kết nối lại</button>}<NotificationBell connection={connection} /></header>
       <main id="room-content" tabIndex={-1}><Outlet context={() => setRevision(value => value + 1)} /></main>
     </div>
   </div></RealtimeContext.Provider>

@@ -2,7 +2,7 @@
 
 Hub endpoint `/hubs/chat`, yêu cầu JWT hợp lệ. JSON payload camelCase, DTO và timestamp/sequence theo [REST](api-contracts.md). Tên method/event giữ chính xác PascalCase bên dưới. Server đóng connection khi JWT hết hạn; client đăng nhập lại, không có refresh token.
 
-Triển khai hiện tại: [signalr.md](signalr.md), [notifications.md](notifications.md) và [frontend-signalr.md](frontend-signalr.md). NotificationCreated/NotificationRead đã có ở backend; UI notification chưa triển khai.
+Triển khai hiện tại: [signalr.md](signalr.md), [notifications.md](notifications.md), [frontend-signalr.md](frontend-signalr.md) và [notification UI](frontend-notifications.md).
 
 ## Client → server
 

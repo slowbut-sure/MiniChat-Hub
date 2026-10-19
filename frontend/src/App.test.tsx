@@ -4,12 +4,15 @@ import { MemoryRouter } from 'react-router'
 import App from './App'
 import { clearSession, currentSession, startSession } from './lib/session'
 import type { Session } from './lib/types'
+vi.mock('./pages/NotificationBell', () => ({ default: () => null }))
 
 vi.mock('./lib/realtime', () => ({ ChatConnection: class {
   listen = () => () => {}
   getSnapshot = () => 'Disconnected'
   acquire = () => () => {}
   onRevoked = () => () => {}
+  onNotification = () => () => {}
+  onNotificationRead = () => () => {}
   start = async () => {}
 } }))
 

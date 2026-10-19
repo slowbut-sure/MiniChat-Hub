@@ -1,4 +1,10 @@
 @import "tailwindcss";
+.notification-box { position: relative; }
+.notification-panel { position: absolute; right: 0; top: 100%; z-index: 20; width: min(440px, 90vw); max-height: 75dvh; overflow: auto; background: white; padding: 1rem; border: 1px solid #b9cbc4; border-radius: 12px; box-shadow: 0 12px 30px #213b3a22; }
+.notification-panel li { padding: .8rem; border-bottom: 1px solid #d8e0db; overflow-wrap: anywhere; }
+.notification-panel p { white-space: pre-wrap; }
+.notification-unread { background: #edf2db; }
+.message-target { outline: 2px solid #cf852a; outline-offset: -2px; background: #fff6da; }
 .chat-panel { min-width: 0; }
 .message-list { height: clamp(260px, 48dvh, 620px); overflow-y: auto; overflow-anchor: none; border: 1px solid #d8e0db; border-radius: 10px; background: white; padding: 1rem; }
 .message-list ol { list-style: none; padding: 0; margin: 0; }

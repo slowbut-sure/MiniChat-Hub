@@ -11,10 +11,10 @@ interface PendingMessage { clientMessageId: string; content: string; status: 'se
 interface ScrollPosition { bottom: boolean; key?: string; offset: number }
 
 // Keying the inner component also protects callers that change roomId without remounting.
-export default function RoomChat({ roomId }: { roomId: string }) {
-  return <Conversation key={roomId} roomId={roomId} />
+export default function RoomChat({ roomId, targetId = null, targetVisit = '' }: { roomId: string; targetId?: string | null; targetVisit?: string }) {
+  return <Conversation key={roomId} roomId={roomId} targetId={targetId} targetVisit={targetVisit} />
 }
-function Conversation({ roomId }: { roomId: string }) {
+function Conversation({ roomId, targetId, targetVisit }: { roomId: string; targetId: string | null; targetVisit: string }) {
   const { session } = useSession()
   const [messages, setMessages] = useState<Message[]>([])
   const [pending, setPending] = useState<PendingMessage[]>([])
@@ -27,6 +27,9 @@ function Conversation({ roomId }: { roomId: string }) {
   const [unseen, setUnseen] = useState(false)
   const [syncBusy, setSyncBusy] = useState(false)
   const [syncError, setSyncError] = useState('')
+  const [locating, setLocating] = useState(false)
+  const [targetError, setTargetError] = useState('')
+  const [targetRetry, setTargetRetry] = useState(0)
   const synchronizer = useRef<MessageSync | null>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const position = useRef<ScrollPosition | null>(null)
@@ -48,6 +51,39 @@ function Conversation({ roomId }: { roomId: string }) {
     else if (page.items.some(message => !messages.some(old => old.id === message.id))) rememberScroll(true)
     setMessages(old => mergeMessages(old, page.items))
   })
+  const locate = useEffectEvent(async (id: string, signal: AbortSignal) => {
+    setLocating(true); setTargetError('')
+    try {
+      let found = messages.some(message => message.id === id)
+      let next = cursor
+      while (!found && next && !signal.aborted) {
+        const page = await api<MessagePage>(`${path}?limit=50&beforeSequence=${encodeURIComponent(next)}`, { signal })
+        if (signal.aborted) return
+        rememberScroll(false)
+        setMessages(old => mergeMessages(old, page.items)); setCursor(page.nextBeforeSequence)
+        found = page.items.some(message => message.id === id)
+        if (page.nextBeforeSequence === next) throw new Error('Non-advancing history cursor')
+        next = page.nextBeforeSequence
+      }
+      if (!signal.aborted && !found) setTargetError('Không tìm thấy tin nhắn trong lịch sử phòng.')
+    } catch (failure) { if (!signal.aborted) setTargetError(errorText(failure)) }
+    finally { if (!signal.aborted) setLocating(false) }
+  })
+  const resetLocation = useEffectEvent(() => { setLocating(false); setTargetError('') })
+  useEffect(() => {
+    if (!loaded || !targetId) { resetLocation(); return }
+    const controller = new AbortController()
+    void locate(targetId, controller.signal)
+    return () => controller.abort()
+  }, [loaded, targetId, targetRetry, targetVisit])
+  const focusedTarget = useRef<string | null>(null)
+  useLayoutEffect(() => { focusedTarget.current = null }, [targetVisit])
+  useLayoutEffect(() => {
+    if (!targetId) { focusedTarget.current = null; return }
+    if (focusedTarget.current === targetId) return
+    const element = [...(scroll.current?.querySelectorAll<HTMLElement>('[data-message-key]') ?? [])].find(item => item.dataset.messageKey === targetId)
+    if (element) { position.current = null; element.scrollIntoView?.({ block: 'center' }); element.focus({ preventScroll: true }); focusedTarget.current = targetId }
+  }, [messages, targetId, targetVisit])
 
   function nearBottom() {
     const element = scroll.current
@@ -145,14 +181,16 @@ function Conversation({ roomId }: { roomId: string }) {
   // Pending rows are local attempts, never fabricated server messages.
   return <section className="chat-panel" aria-label="Trò chuyện">
     <div className="history-controls">
+      {locating && <p role="status">Đang tìm tin nhắn được nhắc…</p>}
+      {targetError && <p role="alert" className="error">{targetError} <button onClick={() => setTargetRetry(value => value + 1)}>Tìm lại tin nhắn</button></p>}
       {syncBusy && <p role="status">Đang đồng bộ tin nhắn…</p>}
       {syncError && <p role="alert" className="error">{syncError} <button disabled={syncBusy} onClick={() => synchronizer.current?.retry()}>Thử lại đồng bộ</button></p>}
-      {(cursor || !loaded) && <button disabled={loading} onClick={() => void loadHistory()}>{loading ? 'Đang tải tin…' : loaded ? 'Tải tin cũ hơn' : 'Thử lại lịch sử'}</button>}
+      {(cursor || !loaded) && <button disabled={loading || locating} onClick={() => void loadHistory()}>{loading ? 'Đang tải tin…' : loaded ? 'Tải tin cũ hơn' : 'Thử lại lịch sử'}</button>}
       {error && <p role="alert" className="error">{error} {loaded && <button disabled={loading} onClick={() => void loadHistory()}>Thử lại lịch sử</button>}</p>}
     </div>
     <div className="message-list" ref={scroll} role="region" aria-label="Lịch sử tin nhắn" tabIndex={0} onScroll={() => { if (nearBottom()) setUnseen(false) }}>
       {loaded && !messages.length && !pending.length && <p className="muted">Chưa có tin nhắn. Bắt đầu cuộc trò chuyện.</p>}
-      <ol>{messages.map(message => <li key={message.id} data-message-key={message.id} className="message">
+      <ol>{messages.map(message => <li key={message.id} data-message-key={message.id} tabIndex={-1} className={`message${targetId === message.id ? ' message-target' : ''}`}>
         <header><strong>{message.sender.username}</strong> <time dateTime={message.createdAtUtc}>{new Date(message.createdAtUtc).toLocaleString('vi-VN')}</time></header>
         <p className="message-content">{message.content}</p><small>Đã lưu</small>
       </li>)}</ol>

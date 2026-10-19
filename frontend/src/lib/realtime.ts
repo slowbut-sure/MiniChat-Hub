@@ -1,6 +1,6 @@
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr'
 import { currentSession, subscribeSession } from './session'
-import type { Message, Session } from './types'
+import type { Message, Session, Notification, NotificationRead } from './types'
 
 export type ConnectionStatus = 'Connecting' | 'Connected' | 'Reconnecting' | 'Disconnected'
 interface HubResult { success: boolean; error: { code: string } | null }
@@ -20,6 +20,8 @@ export class ChatConnection {
   private listeners = new Set<() => void>()
   private messages = new Set<(message: Message) => void>()
   private revocations = new Set<(roomId: string) => void>()
+  private notifications = new Set<(value: Notification) => void>()
+  private reads = new Set<(value: NotificationRead) => void>()
   private desired: string | null = null
   private subscribed: string | null = null
   private blocked = new Set<string>()
@@ -42,6 +44,8 @@ export class ChatConnection {
       if (this.valid() && message.roomId === this.desired && !this.blocked.has(message.roomId)) this.messages.forEach(listener => listener(message))
     })
     this.connection.on('RoomAccessRevoked', ({ roomId }: { roomId: string }) => this.revoke(roomId))
+    this.connection.on('NotificationCreated', (value: Notification) => { if (this.valid()) this.notifications.forEach(listener => listener(value)) })
+    this.connection.on('NotificationRead', (value: NotificationRead) => { if (this.valid()) this.reads.forEach(listener => listener(value)) })
     this.connection.onreconnecting(() => { if (this.valid()) { this.epoch++; this.roomReady?.(false); this.subscribed = null; this.setStatus('Reconnecting') } })
     this.connection.onreconnected(() => { if (this.valid()) { this.subscribed = null; this.setStatus('Connected'); this.sync() } })
     this.connection.onclose(() => { this.epoch++; this.roomReady?.(false); this.subscribed = null; if (!this.disposed && !this.starting) this.setStatus('Disconnected') })
@@ -52,6 +56,8 @@ export class ChatConnection {
   listen = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   onMessage = (listener: (message: Message) => void) => { this.messages.add(listener); return () => { this.messages.delete(listener) } }
   onRevoked = (listener: (roomId: string) => void) => { this.revocations.add(listener); return () => { this.revocations.delete(listener) } }
+  onNotification = (listener: (value: Notification) => void) => { this.notifications.add(listener); return () => { this.notifications.delete(listener) } }
+  onNotificationRead = (listener: (value: NotificationRead) => void) => { this.reads.add(listener); return () => { this.reads.delete(listener) } }
   acquire() {
     this.refs++
     this.unsubscribeSession ??= subscribeSession(() => { if (!this.valid()) this.dispose() })
@@ -131,8 +137,10 @@ export class ChatConnection {
     this.unsubscribeSession?.()
     this.desired = null; this.subscribed = null
     this.messages.clear(); this.revocations.clear(); this.blocked.clear()
+    this.notifications.clear(); this.reads.clear()
     this.setStatus('Disconnected')
     this.connection.off('MessageCreated'); this.connection.off('RoomAccessRevoked')
+    this.connection.off('NotificationCreated'); this.connection.off('NotificationRead')
     const transportStop = this.connection.stop()
     stopped = Promise.all([stopped, transportStop]).then(() => undefined)
   }

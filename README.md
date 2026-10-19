@@ -174,7 +174,7 @@ chứa placeholder khi cần cấu hình ở bước sau. Không log token, pass
 Các tài liệu mô tả đích thiết kế, không phải danh sách tính năng đã hoàn thành.
 Persistence, Identity store, Docker Compose và PostgreSQL Testcontainers đã có.
 Mention notification backend và Playwright kiểm thử chat đã có.
-Giao diện notification sẽ được thực hiện theo prompt tiếp theo.
+Giao diện notification: [chuông, badge, phân trang và đồng bộ nhiều tab](docs/frontend-notifications.md).
 
 Tin nhắn REST: xem [hợp đồng, transaction và cách chạy thử](docs/messages.md).
 

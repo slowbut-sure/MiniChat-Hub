@@ -23,6 +23,31 @@ async function open() {
 }
 function compose(content: string) { fireEvent.change(screen.getByLabelText('Tin nhắn'), { target: { value: content } }) }
 
+it('loads older pages to locate a notification target and focuses the matching message', async () => {
+  fetchMock.mockResolvedValueOnce(json(page([message('50')], '50')))
+    .mockResolvedValueOnce(json(page([message('1'), message('2')])))
+  render(<RoomChat roomId="a" targetId="id-1" />)
+  await screen.findByText('message 1')
+  expect(screen.getByText('message 1').closest('li')).toHaveClass('message-target')
+  expect(screen.getByText('message 1').closest('li')).toHaveFocus()
+  expect(fetchMock.mock.calls[1][0]).toContain('beforeSequence=50')
+})
+
+it('cancels old-message lookup when the notification target is removed', async () => {
+  let finish: ((response: Response) => void) | undefined
+  fetchMock.mockResolvedValueOnce(json(page([message('50')], '50')))
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const view = render(<RoomChat roomId="a" targetId="id-1" />)
+  await screen.findByText('Đang tìm tin nhắn được nhắc…')
+  const signal = fetchMock.mock.calls[1][1]?.signal
+  view.rerender(<RoomChat roomId="a" />)
+  await waitFor(() => expect(screen.queryByText('Đang tìm tin nhắn được nhắc…')).not.toBeInTheDocument())
+  expect(signal?.aborted).toBe(true)
+  expect(screen.getByRole('button', { name: 'Tải tin cũ hơn' })).toBeEnabled()
+  await act(async () => { finish!(json(page([message('1')]))) })
+  expect(screen.queryByText('message 1')).not.toBeInTheDocument()
+})
+
 it.each(['event-first', 'response-first'])('reconciles pending with %s and sorts out-of-order events without duplicates', async order => {
   let deliver: ((message: Message) => void) | undefined
   const realtime = { onMessage: (callback: (message: Message) => void) => { deliver = callback; return () => { deliver = undefined } }, room: (roomId: string, ready?: (ready: boolean) => void) => { expect(roomId).toBe('a'); ready?.(true); return () => {} } }

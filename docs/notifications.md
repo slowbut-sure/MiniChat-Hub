@@ -70,8 +70,7 @@ Khi login/reconnect, lấy list/count từ REST; database là nguồn chính th�
 Event metadata không chứa preview nên không lộ chat khi leave xảy ra sau commit trước publish.
 
 Backend hiện một instance, chưa outbox: process chết sau commit vẫn có thể mất event;
-REST phục hồi được dữ liệu đã lưu. Bước này triển khai backend/API/event contract; chưa
-làm notification panel, badge hoặc handler UI đồng bộ notification trên frontend.
+REST phục hồi được dữ liệu đã lưu. Frontend đã có [panel, badge và đồng bộ nhiều tab](frontend-notifications.md).
 
 ## Kiểm tra
 

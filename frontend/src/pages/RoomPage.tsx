@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useNavigate, useParams, useSearchParams, useLocation } from 'react-router'
 import { api, errorText, isAborted } from '../lib/api'
 import { useSession } from '../lib/session'
 import { usePage } from '../lib/usePage'
@@ -18,7 +18,7 @@ function Members({ roomId }: { roomId: string }) {
     {page.cursor && !page.error && <button disabled={page.loading} onClick={() => void page.more()}>Thêm thành viên khác</button>}
   </section>
 }
-function RoomContent({ roomId }: { roomId: string }) {
+function RoomContent({ roomId, targetId, targetVisit }: { roomId: string; targetId: string | null; targetVisit: string }) {
   const { session } = useSession()
   const [room, setRoom] = useState<Room | null>(null)
   const [error, setError] = useState('')
@@ -61,7 +61,7 @@ function RoomContent({ roomId }: { roomId: string }) {
     {!owner && <button disabled={busy} onClick={() => setConfirmLeave(true)}>Rời phòng</button>}</div>
     {confirmLeave && <div className="notice"><p>Rời phòng này? Bạn sẽ mất quyền truy cập cho tới khi tham gia lại.</p><div className="actions"><button disabled={busy} onClick={() => void leave()}>{busy ? 'Đang rời…' : 'Xác nhận rời phòng'}</button><button disabled={busy} onClick={() => setConfirmLeave(false)}>Hủy</button></div></div>}
     {error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
-    <div className="room-columns"><RoomChat roomId={roomId} />
+    <div className="room-columns"><RoomChat roomId={roomId} targetId={targetId} targetVisit={targetVisit} />
       <div><Members key={membersVersion} roomId={roomId} />
         {owner && room.visibility === 'private' && <form className="invite" onSubmit={addMember}><label htmlFor="member-name">Thêm bằng tên đăng nhập</label><input id="member-name" name="member" disabled={busy} maxLength={32} required autoComplete="off" /><button disabled={busy}>{busy ? 'Đang xử lý…' : 'Thêm thành viên'}</button></form>}
         {owner && <p className="muted">Bạn là chủ phòng. Bản đầu chưa hỗ trợ chuyển chủ hoặc rời phòng của mình.</p>}
@@ -70,5 +70,7 @@ function RoomContent({ roomId }: { roomId: string }) {
 }
 export default function RoomPage() {
   const { roomId = '' } = useParams()
-  return <RoomContent key={roomId} roomId={roomId} />
+  const [query] = useSearchParams()
+  const location = useLocation()
+  return <RoomContent key={roomId} roomId={roomId} targetId={query.get('messageId')} targetVisit={location.key} />
 }
