@@ -50,7 +50,7 @@ it('cancels old-message lookup when the notification target is removed', async (
 
 it.each(['event-first', 'response-first'])('reconciles pending with %s and sorts out-of-order events without duplicates', async order => {
   let deliver: ((message: Message) => void) | undefined
-  const realtime = { onMessage: (callback: (message: Message) => void) => { deliver = callback; return () => { deliver = undefined } }, room: (roomId: string, ready?: (ready: boolean) => void) => { expect(roomId).toBe('a'); ready?.(true); return () => {} } }
+  const realtime = { onPresenceSnapshot: () => () => {}, onPresenceChanged: () => () => {}, onTyping: () => () => {}, setTyping: async () => {}, onMessage: (callback: (message: Message) => void) => { deliver = callback; return () => { deliver = undefined } }, room: (roomId: string, ready?: (ready: boolean) => void) => { expect(roomId).toBe('a'); ready?.(true); return () => {} } }
   render(<RealtimeContext.Provider value={realtime}><RoomChat roomId="a" /></RealtimeContext.Provider>)
   await waitFor(() => expect(screen.getByLabelText('Tin nhắn')).toBeEnabled())
   let respond: ((response: Response) => void) | undefined

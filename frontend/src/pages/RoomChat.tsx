@@ -1,3 +1,5 @@
+import { RoomPresence, type PresenceUser } from '../lib/presence'
+import { RoomTyping } from '../lib/typing'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { api, errorText, isAborted } from '../lib/api'
@@ -18,6 +20,9 @@ function Conversation({ roomId, targetId, targetVisit }: { roomId: string; targe
   const { session } = useSession()
   const [messages, setMessages] = useState<Message[]>([])
   const [pending, setPending] = useState<PendingMessage[]>([])
+  const [online, setOnline] = useState<PresenceUser[] | null>(null)
+  const [typingNames, setTypingNames] = useState<string[]>([])
+  const typing = useRef<RoomTyping | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [inputError, setInputError] = useState('')
@@ -119,12 +124,18 @@ function Conversation({ roomId, targetId, targetVisit }: { roomId: string; targe
       state: (busy, failure) => { setSyncBusy(busy); setSyncError(failure); if (failure) setLoading(false) },
     })
     synchronizer.current = sync
+    const presence = new RoomPresence(roomId, setOnline)
+    const offSnapshot = realtime?.onPresenceSnapshot(presence.snapshot)
+    const offPresence = realtime?.onPresenceChanged(presence.event)
+    const indicator = new RoomTyping(roomId, session?.user.id ?? '', value => realtime?.setTyping(roomId, value) ?? Promise.resolve(), setTypingNames)
+    typing.current = indicator
+    const offTyping = realtime?.onTyping(indicator.event)
     const off = realtime?.onMessage(sync.event)
     // Handler first, permission-checked subscription ack second, HTTP snapshot last.
-    const release = realtime?.room(roomId, sync.setReady)
+    const release = realtime?.room(roomId, ready => { if (!ready) presence.clear(); indicator.setReady(ready); sync.setReady(ready) })
     if (!realtime) sync.setReady(true)
-    return () => { controller.abort(); sync.dispose(); off?.(); release?.() }
-  }, [realtime, roomId])
+    return () => { controller.abort(); offSnapshot?.(); offPresence?.(); indicator.dispose(); offTyping?.(); sync.dispose(); off?.(); release?.() }
+  }, [realtime, roomId, session?.user.id])
 
   async function loadHistory() {
     if (!loaded) { synchronizer.current?.retry(); return }
@@ -145,6 +156,7 @@ function Conversation({ roomId, targetId, targetVisit }: { roomId: string; targe
   async function send(intent: PendingMessage) {
     const controller = lifetime.current
     if (sending.current.has(intent.clientMessageId) || !controller || controller.signal.aborted) return
+    typing.current?.stop()
     sending.current.add(intent.clientMessageId)
     rememberScroll(true)
     setPending(old => old.some(item => item.clientMessageId === intent.clientMessageId)
@@ -180,6 +192,7 @@ function Conversation({ roomId, targetId, targetVisit }: { roomId: string; targe
   const confirmedKeys = new Set(messages.map(message => `${message.sender.id}:${message.clientMessageId}`))
   // Pending rows are local attempts, never fabricated server messages.
   return <section className="chat-panel" aria-label="Trò chuyện">
+    <p aria-label="Presence trong phòng" className="muted">{online === null ? "Chưa xác định trạng thái online trong phòng." : `Đang ở trong phòng (${online.length}): ${online.map(user => user.username).join(", ")}`}</p>
     <div className="history-controls">
       {locating && <p role="status">Đang tìm tin nhắn được nhắc…</p>}
       {targetError && <p role="alert" className="error">{targetError} <button onClick={() => setTargetRetry(value => value + 1)}>Tìm lại tin nhắn</button></p>}
@@ -200,9 +213,10 @@ function Conversation({ roomId, targetId, targetVisit }: { roomId: string; targe
       </li>)}</ol>
     </div>
     {unseen && <button className="new-messages" onClick={() => { if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight; setUnseen(false) }}>Có tin mới · Xuống cuối</button>}
+    <p role="status" className="muted typing-indicator">{typingNames.length ? `${typingNames.join(", ")} đang gõ…` : ""}</p>
     <form onSubmit={submit} className="composer">
       <label htmlFor={`compose-${roomId}`}>Tin nhắn</label>
-      <textarea id={`compose-${roomId}`} value={draft} maxLength={2000} rows={3} disabled={!loaded} onChange={event => { draftValue.current = event.target.value; setDraft(event.target.value) }} onKeyDown={keyDown} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} aria-describedby={`compose-help-${roomId}`} />
+      <textarea id={`compose-${roomId}`} value={draft} maxLength={2000} rows={3} disabled={!loaded} onChange={event => { draftValue.current = event.target.value; setDraft(event.target.value); typing.current?.edit(event.target.value) }} onKeyDown={keyDown} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} aria-describedby={`compose-help-${roomId}`} />
       <small id={`compose-help-${roomId}`}>Enter để gửi · Shift+Enter để xuống dòng · {draft.length}/2.000</small>
       {inputError && <p role="alert" className="error">{inputError}</p>}
       <button type="submit" className="primary" disabled={!loaded || !draft.trim()}>Gửi tin</button>

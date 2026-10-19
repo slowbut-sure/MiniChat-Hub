@@ -1,3 +1,5 @@
+import type { PresenceSnapshot, PresenceChanged } from './presence'
+import type { TypingEvent } from './typing'
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr'
 import { currentSession, subscribeSession } from './session'
 import type { Message, Session, Notification, NotificationRead } from './types'
@@ -21,6 +23,9 @@ export class ChatConnection {
   private messages = new Set<(message: Message) => void>()
   private revocations = new Set<(roomId: string) => void>()
   private notifications = new Set<(value: Notification) => void>()
+  private presenceSnapshots = new Set<(value: PresenceSnapshot) => void>()
+  private presenceChanges = new Set<(value: PresenceChanged) => void>()
+  private typing = new Set<(value: TypingEvent) => void>()
   private reads = new Set<(value: NotificationRead) => void>()
   private desired: string | null = null
   private subscribed: string | null = null
@@ -45,6 +50,9 @@ export class ChatConnection {
     })
     this.connection.on('RoomAccessRevoked', ({ roomId }: { roomId: string }) => this.revoke(roomId))
     this.connection.on('NotificationCreated', (value: Notification) => { if (this.valid()) this.notifications.forEach(listener => listener(value)) })
+    this.connection.on('RoomPresenceSnapshot', (value: PresenceSnapshot) => { if (this.valid() && value.roomId === this.desired && !this.blocked.has(value.roomId)) this.presenceSnapshots.forEach(listener => listener(value)) })
+    this.connection.on('RoomPresenceChanged', (value: PresenceChanged) => { if (this.valid() && value.roomId === this.desired && !this.blocked.has(value.roomId)) this.presenceChanges.forEach(listener => listener(value)) })
+    this.connection.on('UserTypingChanged', (value: TypingEvent) => { if (this.valid() && value.roomId === this.desired && !this.blocked.has(value.roomId)) this.typing.forEach(listener => listener(value)) })
     this.connection.on('NotificationRead', (value: NotificationRead) => { if (this.valid()) this.reads.forEach(listener => listener(value)) })
     this.connection.onreconnecting(() => { if (this.valid()) { this.epoch++; this.roomReady?.(false); this.subscribed = null; this.setStatus('Reconnecting') } })
     this.connection.onreconnected(() => { if (this.valid()) { this.subscribed = null; this.setStatus('Connected'); this.sync() } })
@@ -58,6 +66,13 @@ export class ChatConnection {
   onRevoked = (listener: (roomId: string) => void) => { this.revocations.add(listener); return () => { this.revocations.delete(listener) } }
   onNotification = (listener: (value: Notification) => void) => { this.notifications.add(listener); return () => { this.notifications.delete(listener) } }
   onNotificationRead = (listener: (value: NotificationRead) => void) => { this.reads.add(listener); return () => { this.reads.delete(listener) } }
+  onPresenceSnapshot = (listener: (value: PresenceSnapshot) => void) => { this.presenceSnapshots.add(listener); return () => { this.presenceSnapshots.delete(listener) } }
+  onPresenceChanged = (listener: (value: PresenceChanged) => void) => { this.presenceChanges.add(listener); return () => { this.presenceChanges.delete(listener) } }
+  onTyping = (listener: (value: TypingEvent) => void) => { this.typing.add(listener); return () => { this.typing.delete(listener) } }
+  async setTyping(roomId: string, value: boolean) {
+    if (!this.valid() || this.subscribed !== roomId || this.desired !== roomId || this.connection.state !== HubConnectionState.Connected) return
+    try { await this.connection.invoke<HubResult>('SetTyping', roomId, value) } catch { /* Ephemeral typing cannot fail message sending. */ }
+  }
   acquire() {
     this.refs++
     this.unsubscribeSession ??= subscribeSession(() => { if (!this.valid()) this.dispose() })
@@ -137,10 +152,11 @@ export class ChatConnection {
     this.unsubscribeSession?.()
     this.desired = null; this.subscribed = null
     this.messages.clear(); this.revocations.clear(); this.blocked.clear()
-    this.notifications.clear(); this.reads.clear()
+    this.notifications.clear(); this.reads.clear(); this.typing.clear(); this.presenceSnapshots.clear(); this.presenceChanges.clear()
     this.setStatus('Disconnected')
     this.connection.off('MessageCreated'); this.connection.off('RoomAccessRevoked')
-    this.connection.off('NotificationCreated'); this.connection.off('NotificationRead')
+    this.connection.off('RoomPresenceSnapshot'); this.connection.off('RoomPresenceChanged')
+    this.connection.off('UserTypingChanged'); this.connection.off('NotificationCreated'); this.connection.off('NotificationRead')
     const transportStop = this.connection.stop()
     stopped = Promise.all([stopped, transportStop]).then(() => undefined)
   }

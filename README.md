@@ -196,3 +196,7 @@ Kiểm thử UI phòng với hai tài khoản và PostgreSQL thật (PowerShell,
 đã `npm ci` trong frontend): `./frontend/tests/run-live.ps1` từ repository root.
 Script dùng database riêng và tự dọn sau kiểm thử. Các kiểm tra frontend thường ngày:
 `npm run lint`, `npm run typecheck`, `npm run build`, `npm test` trong `frontend`.
+
+Typing indicator qua SignalR: xem [thiết kế và cách kiểm tra](docs/typing.md). Không lưu database, tự hết hạn và tổng hợp nhiều tab theo user.
+
+Presence theo phòng: xem [thiết kế, giới hạn timeout và cách thử](docs/presence.md).

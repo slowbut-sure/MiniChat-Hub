@@ -89,3 +89,11 @@ Unsubscribe chỉ tác động connection gọi; membership và notification kh�
 Một backend instance giữ connection registry và group trong memory; restart mất trạng thái này. Không lưu Connection entity. Không hỗ trợ multi-instance/backplane, event replay, global event ordering, durable delivery hoặc exactly-once delivery. Transaction commit và broadcast là hai bước riêng: process có thể chết ở giữa, sự kiện có thể bị bỏ lỡ hoặc đến khác thứ tự sequence do các publisher chạy đồng thời. Message/notification tồn tại trong PostgreSQL để REST phục hồi. Khóa database bảo đảm sequence, không bảo đảm thứ tự mạng.
 
 Không mở rộng sang Redis, broker hoặc outbox ở bản đầu. Các kiểm thử triển khai phải mô phỏng mất event, event trùng/đảo thứ tự, disconnect trong catch-up, token hết hạn và leave từ tab khác.
+
+## Typing
+
+Hub method `SetTyping(roomId, isTyping)` và event `UserTypingChanged`: xem [typing.md](typing.md) để biết schema, quyền, rate limit, multi-tab và timeout.
+
+## Presence theo phòng
+
+`RoomPresenceSnapshot` gửi cho connection vừa subscribe; `RoomPresenceChanged` chỉ gửi tới connection còn quyền và subscribe phòng. Schema và vòng đời: [presence.md](presence.md).

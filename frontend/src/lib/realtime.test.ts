@@ -47,7 +47,7 @@ it('bounds initial-start backoff, prevents parallel loops and permits a manual r
   fake.start.mockResolvedValue(undefined)
   await connection.start()
   expect(fake.start).toHaveBeenCalledTimes(6)
-  expect(fake.handlers.size).toBe(4)
+  expect(fake.handlers.size).toBe(7)
 })
 
 it('cancels scheduled retries and removes handlers when the token expires offline', async () => {
@@ -80,7 +80,7 @@ it('ignores an old connection subscription ack when the selected room changes du
   expect(firstReady).not.toHaveBeenCalledWith(true)
   expect(nextReady).toHaveBeenCalledWith(true)
   expect(fake.invoke).toHaveBeenLastCalledWith('SubscribeRoom', 'b')
-  expect(fake.handlers.size).toBe(4)
+  expect(fake.handlers.size).toBe(7)
 })
 
 it('settles StrictMode leases into one connection and stops/clears handlers on logout', async () => {
@@ -115,7 +115,7 @@ it('serializes room changes, filters messages and resubscribes only the active r
   fake.reconnecting(); expect(connection.getSnapshot()).toBe('Reconnecting')
   fake.reconnected(); await settle()
   expect(fake.invoke).toHaveBeenLastCalledWith('SubscribeRoom', 'b')
-  expect(fake.handlers.size).toBe(4)
+  expect(fake.handlers.size).toBe(7)
   const revoked = vi.fn(); connection.onRevoked(revoked)
   fake.handlers.get('RoomAccessRevoked')!({ roomId: 'b' }); await settle()
   fake.handlers.get('MessageCreated')!({ roomId: 'b' })

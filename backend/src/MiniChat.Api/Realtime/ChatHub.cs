@@ -8,6 +8,7 @@ public sealed class ChatHub(ChatSubscriptions subscriptions) : Hub
 {
     public override Task OnConnectedAsync() => subscriptions.ConnectAsync(Context);
     public override Task OnDisconnectedAsync(Exception? exception) => subscriptions.DisconnectAsync(Context.ConnectionId);
+    public Task<SubscriptionResult> SetTyping(Guid roomId, bool isTyping) => subscriptions.SetTypingAsync(Context, roomId, isTyping);
     public Task<SubscriptionResult> SubscribeRoom(Guid roomId) => subscriptions.SubscribeAsync(Context, roomId);
     public Task<SubscriptionResult> UnsubscribeRoom(Guid roomId) => subscriptions.UnsubscribeAsync(Context, roomId);
 }

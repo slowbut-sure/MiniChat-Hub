@@ -83,6 +83,113 @@ public sealed class SignalRTests(PostgresFixture database) : IClassFixture<Postg
         client.PostAsJsonAsync($"/api/rooms/{room}/messages", new { content = "private event " + key, clientMessageId = key });
 
     [Fact]
+    public async Task Presence_SnapshotAndTransitions_AggregateTabsAndRestrictRecipients()
+    {
+        await using var factory = new ApiFactory(database.ConnectionString);
+        var owner = await User(factory); var member = await User(factory); var outsider = await User(factory);
+        using var ownerClient = owner.Client; using var memberClient = member.Client; using var outsiderClient = outsider.Client;
+        var room = await Room(ownerClient);
+        using var joined = await memberClient.PostAsync($"/api/rooms/{room}/join", null);
+        joined.EnsureSuccessStatusCode();
+        await using var observer = Connection(factory, owner.Token);
+        await using var first = Connection(factory, member.Token);
+        await using var second = Connection(factory, member.Token);
+        await using var denied = Connection(factory, outsider.Token);
+        var changes = Channel.CreateUnbounded<RoomPresenceChangedDto>();
+        var snapshots = Channel.CreateUnbounded<RoomPresenceSnapshotDto>();
+        var firstChanges = Channel.CreateUnbounded<RoomPresenceChangedDto>();
+        first.On<RoomPresenceChangedDto>("RoomPresenceChanged", value => firstChanges.Writer.TryWrite(value));
+        var forbidden = Channel.CreateUnbounded<RoomPresenceSnapshotDto>();
+        var forbiddenChanges = Channel.CreateUnbounded<RoomPresenceChangedDto>();
+        observer.On<RoomPresenceChangedDto>("RoomPresenceChanged", value => changes.Writer.TryWrite(value));
+        first.On<RoomPresenceSnapshotDto>("RoomPresenceSnapshot", value => snapshots.Writer.TryWrite(value));
+        second.On<RoomPresenceSnapshotDto>("RoomPresenceSnapshot", value => snapshots.Writer.TryWrite(value));
+        denied.On<RoomPresenceSnapshotDto>("RoomPresenceSnapshot", value => forbidden.Writer.TryWrite(value));
+        denied.On<RoomPresenceChangedDto>("RoomPresenceChanged", value => forbiddenChanges.Writer.TryWrite(value));
+        await observer.StartAsync(); await first.StartAsync(); await second.StartAsync(); await denied.StartAsync();
+        await Subscribe(observer, room);
+        Assert.Equal(owner.Id, (await Read(changes)).User.UserId);
+        Assert.False((await denied.InvokeAsync<SubscriptionResult>("SubscribeRoom", room)).Success);
+        await Subscribe(first, room);
+        var online = await Read(changes);
+        Assert.True(online.IsOnline); Assert.Equal(member.Id, online.User.UserId);
+        Assert.Equal(2, (await Read(snapshots)).Users.Length);
+        await Subscribe(second, room);
+        var snapshot = await Read(snapshots);
+        Assert.Equal(2, snapshot.Users.Length);
+        Assert.Single(snapshot.Users, user => user.UserId == member.Id);
+        await NoPresence(changes);
+        await first.StopAsync();
+        await NoPresence(changes); // The other tab is still subscribed.
+        Assert.True((await second.InvokeAsync<SubscriptionResult>("UnsubscribeRoom", room)).Success);
+        Assert.False((await Read(changes)).IsOnline);
+        using var stillMember = await memberClient.GetAsync($"/api/rooms/{room}");
+        stillMember.EnsureSuccessStatusCode();
+        await Subscribe(second, room);
+        Assert.True((await Read(changes)).IsOnline);
+        Assert.Equal(2, (await Read(snapshots)).Users.Length);
+        await Subscribe(second, room); // Idempotent subscribe resends snapshot, no duplicate transition.
+        Assert.Equal(2, (await Read(snapshots)).Users.Length);
+        await NoPresence(changes);
+        await second.StopAsync();
+        Assert.False((await Read(changes)).IsOnline);
+        await first.StartAsync();
+        await Subscribe(first, room);
+        Assert.True((await Read(changes)).IsOnline);
+        Assert.Equal(2, (await Read(snapshots)).Users.Length);
+        while (firstChanges.Reader.TryRead(out _)) { }
+        using var left = await memberClient.DeleteAsync($"/api/rooms/{room}/membership");
+        left.EnsureSuccessStatusCode();
+        Assert.False((await Read(changes)).IsOnline);
+        await NoPresence(firstChanges); // Revoked tabs are excluded before offline is published.
+        Assert.False((await first.InvokeAsync<SubscriptionResult>("SubscribeRoom", room)).Success);
+        Assert.False(forbidden.Reader.TryRead(out _));
+        Assert.False(forbiddenChanges.Reader.TryRead(out _));
+
+        static async Task<T> Read<T>(Channel<T> channel) => await channel.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+        static async Task NoPresence(Channel<RoomPresenceChangedDto> channel)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await channel.Reader.ReadAsync(timeout.Token));
+        }
+    }
+
+    [Fact]
+    public async Task Typing_RequiresSubscriptionAndMembership_AndAggregatesTabs()
+    {
+        await using var factory = new ApiFactory(database.ConnectionString);
+        var owner = await User(factory);
+        var member = await User(factory);
+        using var ownerClient = owner.Client;
+        using var memberClient = member.Client;
+        var room = await Room(ownerClient);
+        await using var observer = Connection(factory, owner.Token);
+        await using var first = Connection(factory, member.Token);
+        await using var second = Connection(factory, member.Token);
+        var events = Channel.CreateUnbounded<UserTypingChangedDto>();
+        observer.On<UserTypingChangedDto>("UserTypingChanged", value => events.Writer.TryWrite(value));
+        await observer.StartAsync(); await first.StartAsync(); await second.StartAsync();
+        await Subscribe(observer, room);
+        Assert.False((await first.InvokeAsync<SubscriptionResult>("SetTyping", room, true)).Success);
+        Assert.False((await first.InvokeAsync<SubscriptionResult>("SubscribeRoom", room)).Success);
+        using var joined = await memberClient.PostAsync($"/api/rooms/{room}/join", null);
+        joined.EnsureSuccessStatusCode();
+        Assert.False((await first.InvokeAsync<SubscriptionResult>("SetTyping", room, true)).Success);
+        await Subscribe(first, room); await Subscribe(second, room);
+        Assert.True((await first.InvokeAsync<SubscriptionResult>("SetTyping", room, true)).Success);
+        var value = await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(member.Id, value.UserId); Assert.True(value.IsTyping);
+        Assert.True((await second.InvokeAsync<SubscriptionResult>("SetTyping", room, true)).Success);
+        await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+        await first.StopAsync();
+        Assert.True((await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10))).IsTyping);
+        using var left = await memberClient.DeleteAsync($"/api/rooms/{room}/membership");
+        left.EnsureSuccessStatusCode();
+        Assert.False((await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10))).IsTyping);
+        Assert.False((await second.InvokeAsync<SubscriptionResult>("SetTyping", room, true)).Success);
+    }
+
+    [Fact]
     public async Task Authentication_QueryTokenIsRestrictedToExactHubPath_AndNotLogged()
     {
         await using var factory = new ApiFactory(database.ConnectionString);
