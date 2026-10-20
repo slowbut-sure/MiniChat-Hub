@@ -1,17 +1,15 @@
-using Microsoft.AspNetCore.SignalR;
 using MiniChat.Application.Messages;
 
 namespace MiniChat.Api.Realtime;
 
-public sealed class SignalRMessageEvents(IHubContext<ChatHub> hub, ILogger<SignalRMessageEvents> logger) : IMessageEvents
+public sealed class SignalRMessageEvents(ConnectionRegistry registry, ILogger<SignalRMessageEvents> logger) : IMessageEvents
 {
     public async Task PublishCreatedAsync(MessageDto message)
     {
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await hub.Clients.Group(ConnectionRegistry.Group(message.RoomId))
-                .SendAsync("MessageCreated", message, timeout.Token);
+            await registry.PublishMessageAsync(message, timeout.Token);
         }
         catch (Exception exception)
         {

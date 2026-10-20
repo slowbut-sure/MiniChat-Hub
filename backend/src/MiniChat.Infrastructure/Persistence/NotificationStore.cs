@@ -12,14 +12,15 @@ public sealed class NotificationStore(MiniChatDbContext db, TimeProvider clock) 
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
         var query = db.Notifications.AsNoTracking().Where(item => item.RecipientId == userId);
         if (cursor is not null) query = query.Where(item => item.CreatedAtUtc < cursor.Time || (item.CreatedAtUtc == cursor.Time && item.Id.CompareTo(cursor.Id) < 0));
-        var rows = await query.OrderByDescending(item => item.CreatedAtUtc).ThenByDescending(item => item.Id).Take(take).ToListAsync(ct);
+        var rows = await query.OrderByDescending(item => item.CreatedAtUtc).ThenByDescending(item => item.Id).Take(take)
+            .Select(item => new NotificationDto(item.Id, item.RoomId, item.MessageId, "mention", item.CreatedAtUtc, item.ReadAtUtc, null)).ToListAsync(ct);
         var ids = rows.Select(item => item.MessageId).ToArray();
         // Unauthorized message content is never fetched, including from public rooms.
         var previews = await db.Messages.AsNoTracking().Where(message => ids.Contains(message.Id)
                 && db.RoomMembers.Any(member => member.RoomId == message.RoomId && member.UserId == userId))
             .Select(message => new { message.Id, message.Content }).ToListAsync(ct);
         var byId = previews.ToDictionary(item => item.Id, item => item.Content.Value[..Math.Min(200, item.Content.Value.Length)]);
-        var result = rows.Select(item => new NotificationDto(item.Id, item.RoomId, item.MessageId, "mention", item.CreatedAtUtc, item.ReadAtUtc, byId.GetValueOrDefault(item.MessageId))).ToArray();
+        var result = rows.Select(item => item with { Preview = byId.GetValueOrDefault(item.MessageId) }).ToArray();
         await transaction.CommitAsync(ct);
         return result;
     }

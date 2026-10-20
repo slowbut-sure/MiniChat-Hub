@@ -12,12 +12,18 @@ using Microsoft.AspNetCore.SignalR;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Logging.ClearProviders();
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.None);
+builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.None);
+builder.Logging.AddFilter("Npgsql", LogLevel.None);
+builder.WebHost.ConfigureKestrel(options => { options.Limits.MaxRequestBodySize = RequestBoundaries.MaxBodyBytes; options.Limits.MaxRequestLineSize = 4096; });
+builder.Services.AddTrafficLimits();
 builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
 builder.Services.AddHealthChecks().AddCheck<DatabaseReadinessCheck>(
     "database", tags: ["ready"], timeout: TimeSpan.FromSeconds(5));
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddJwtAuthentication();
-builder.Services.AddSignalR(options => options.EnableDetailedErrors = false);
+builder.Services.AddSingleton<HubTrafficFilter>();
+builder.Services.AddSignalR(options => { options.EnableDetailedErrors = false; options.MaximumReceiveMessageSize = 4096; options.MaximumParallelInvocationsPerClient = 1; options.AddFilter<HubTrafficFilter>(); });
 builder.Services.AddSingleton<IUserIdProvider, SubjectUserIdProvider>();
 builder.Services.AddSingleton<ConnectionRegistry>();
 builder.Services.AddSingleton<MiniChat.Application.Rooms.IRoomSubscriptions>(services => services.GetRequiredService<ConnectionRegistry>());
@@ -27,7 +33,7 @@ builder.Services.AddScoped<MiniChat.Application.Notifications.INotificationEvent
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddSingleton<IProblemDetailsWriter, ApiProblemWriter>();
 builder.Services.AddProblemDetails();
-builder.Services.AddControllers(options => options.Filters.Add<ProblemDetailsResultFilter>())
+builder.Services.AddControllers(options => { options.Filters.Add<ProblemDetailsResultFilter>(); options.Filters.Add(new RequestSizeLimitAttribute(RequestBoundaries.MaxBodyBytes)); })
     .ConfigureApiBehaviorOptions(options =>
     {
         options.InvalidModelStateResponseFactory = context =>
@@ -71,9 +77,11 @@ app.UseExceptionHandler(new ExceptionHandlerOptions
 });
 app.UseRouting();
 app.UseCors();
+app.UseMiddleware<RequestBoundaries>();
 app.UseStatusCodePages(context =>
     ApiProblems.WriteAsync(context.HttpContext, context.HttpContext.Response.StatusCode, context.HttpContext.RequestAborted));
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
 app.MapHub<ChatHub>("/hubs/chat", options => options.CloseOnAuthenticationExpiration = true);

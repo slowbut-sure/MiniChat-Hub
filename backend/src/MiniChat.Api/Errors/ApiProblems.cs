@@ -34,6 +34,8 @@ internal static class ApiProblems
             404 => ("not_found", "Resource not found", "The requested resource was not found."),
             405 => ("method_not_allowed", "Method not allowed", "This HTTP method is not supported."),
             409 => ("data_conflict", "Data conflict", "The request conflicts with existing data."),
+            413 => ("request_too_large", "Request too large", "The request exceeds the size limit."),
+            429 => ("rate_limited", "Too many requests", "Too many requests. Try again later."),
             415 => ("unsupported_media_type", "Unsupported media type", "The request content type is not supported."),
             503 => ("service_unavailable", "Service unavailable", "The service is not ready."),
             _ => ("internal_error", "Unexpected error", "An unexpected error occurred.")

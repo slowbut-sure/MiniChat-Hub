@@ -13,10 +13,22 @@ public sealed class ChatSubscriptions(ConnectionRegistry registry, RoomService r
             context.Abort();
             return;
         }
-        var account = await accounts.FindAsync(userId, context.ConnectionAborted);
-        if (account is null) { context.Abort(); return; }
-        await using var gate = await registry.EnterAsync(context.ConnectionAborted);
-        registry.Connect(context.ConnectionId, userId, account.Username, context.Abort);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.ConnectionAborted);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            var account = await accounts.FindAsync(userId, timeout.Token);
+            if (account is null) { context.Abort(); return; }
+            await using var gate = await registry.EnterAsync(timeout.Token);
+            registry.Connect(context.ConnectionId, userId, account.Username, context.Abort);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning("Hub connection initialization failed; type {ExceptionType}", exception.GetType().Name);
+            context.Abort();
+            // Do not let SignalR log a raw database exception from OnConnectedAsync.
+            throw new HubException("connection_unavailable");
+        }
     }
 
     public async Task DisconnectAsync(string connectionId)

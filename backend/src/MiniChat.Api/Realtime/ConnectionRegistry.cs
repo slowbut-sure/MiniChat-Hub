@@ -5,7 +5,7 @@ namespace MiniChat.Api.Realtime;
 
 // Single-instance registry. All access is guarded by the shared gate, including REST leave.
 // A single bounded gate avoids retaining a semaphore for every room/user ever seen.
-public sealed class ConnectionRegistry(IHubContext<ChatHub> hub, ILogger<ConnectionRegistry> logger, TimeProvider clock) : IRoomSubscriptions
+public sealed class ConnectionRegistry(IHubContext<ChatHub> hub, ILogger<ConnectionRegistry> logger, TimeProvider clock, MiniChat.Api.Configuration.TrafficLimits limits) : IRoomSubscriptions
 {
     private readonly TypingLeases typing = new();
     private readonly SemaphoreSlim gate = new(1, 1);
@@ -28,6 +28,8 @@ public sealed class ConnectionRegistry(IHubContext<ChatHub> hub, ILogger<Connect
 
     internal void Connect(string connectionId, Guid userId, string username, Action abort)
     {
+        if (connections.Count >= limits.TotalConnections || (userConnections.TryGetValue(userId, out var existing) && existing.Count >= limits.ConnectionsPerUser))
+            throw new HubException("connection_limit");
         connections.Add(connectionId, new(userId, username, abort, [], []));
         if (!userConnections.TryGetValue(userId, out var ids)) userConnections[userId] = ids = [];
         ids.Add(connectionId);
@@ -47,6 +49,7 @@ public sealed class ConnectionRegistry(IHubContext<ChatHub> hub, ILogger<Connect
     internal async Task SubscribeAsync(string connectionId, Guid roomId, CancellationToken ct)
     {
         if (!connections.TryGetValue(connectionId, out var connection)) throw new InvalidOperationException();
+        if (!connection.ActiveRooms.Contains(roomId) && connection.Rooms.Count >= limits.RoomsPerConnection) throw new RoomFailure("subscription_limit");
         try
         {
             if (connection.ActiveRooms.Contains(roomId)) { await SnapshotAsync(connectionId, roomId, ct); return; }
@@ -118,9 +121,9 @@ public sealed class ConnectionRegistry(IHubContext<ChatHub> hub, ILogger<Connect
 
     internal void CheckTyping(string connectionId, Guid roomId)
     {
-        if (!typing.Allow(connectionId, clock.GetUtcNow())) throw new RoomFailure("typing_rate_limited");
         if (!connections.TryGetValue(connectionId, out var connection) || !connection.ActiveRooms.Contains(roomId))
             throw new RoomFailure("subscription_required");
+        if (!typing.Allow(connectionId, clock.GetUtcNow())) throw new RoomFailure("typing_rate_limited");
     }
 
     internal Task SetTypingAsync(string connectionId, Guid roomId, Guid userId, string username, bool value) =>
@@ -134,8 +137,24 @@ public sealed class ConnectionRegistry(IHubContext<ChatHub> hub, ILogger<Connect
     private async Task PublishTypingAsync(UserTypingChangedDto value)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-        try { await hub.Clients.Group(Group(value.RoomId)).SendAsync("UserTypingChanged", value, timeout.Token); }
+        try { await SendRoomAsync(value.RoomId, "UserTypingChanged", value, timeout.Token); }
         catch (Exception exception) { logger.LogWarning("Typing event failed; type {ExceptionType}", exception.GetType().Name); }
+    }
+
+    public async Task PublishMessageAsync(MiniChat.Application.Messages.MessageDto message, CancellationToken ct)
+    {
+        await using var lease = await EnterAsync(ct);
+        await SendRoomAsync(message.RoomId, "MessageCreated", message, ct);
+    }
+
+    // Caller holds the gate. Group removal/abort may fail, but revoked subscriptions
+    // are already inactive and must never receive subsequent room events.
+    private Task SendRoomAsync(Guid roomId, string method, object payload, CancellationToken ct)
+    {
+        var excluded = connections.Where(item => item.Value.Rooms.Contains(roomId) && !item.Value.ActiveRooms.Contains(roomId))
+            .Select(item => item.Key).ToArray();
+        var clients = excluded.Length == 0 ? hub.Clients.Group(Group(roomId)) : hub.Clients.GroupExcept(Group(roomId), excluded);
+        return clients.SendAsync(method, payload, ct);
     }
 
     private bool IsOnline(Guid roomId, Guid userId) => connections.Values.Any(value => value.UserId == userId && value.ActiveRooms.Contains(roomId));

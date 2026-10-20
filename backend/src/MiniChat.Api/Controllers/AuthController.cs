@@ -10,9 +10,12 @@ namespace MiniChat.Api.Controllers;
 [ApiController]
 [Route("api/auth")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+[ProducesResponseType<ProblemDetails>(429)]
+[ProducesResponseType<ProblemDetails>(413)]
 public sealed class AuthController(AuthenticationService authentication) : ControllerBase
 {
     [HttpPost("register"), AllowAnonymous]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("register")]
     [ProducesResponseType<AccountDto>(201)]
     [ProducesResponseType<ProblemDetails>(400)]
     [ProducesResponseType<ProblemDetails>(409)]
@@ -24,6 +27,7 @@ public sealed class AuthController(AuthenticationService authentication) : Contr
     }
 
     [HttpPost("login"), AllowAnonymous]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("login")]
     [ProducesResponseType<TokenDto>(200)]
     [ProducesResponseType<ProblemDetails>(400)]
     [ProducesResponseType<ProblemDetails>(401)]

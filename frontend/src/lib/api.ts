@@ -26,6 +26,8 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   return await response.json() as T
 }
 const errors: Record<string, string> = {
+  rate_limited: 'Bạn thao tác quá nhanh. Vui lòng chờ một lúc rồi thử lại.',
+  request_too_large: 'Yêu cầu vượt quá kích thước cho phép.',
   idempotency_conflict: 'Mã gửi này đã được dùng với nội dung khác. Không thể gửi lại nội dung này bằng cùng mã.',
   invalid_credentials: 'Tên đăng nhập hoặc mật khẩu không đúng.', username_taken: 'Tên đăng nhập này đã được sử dụng.',
   validation_failed: 'Thông tin chưa hợp lệ. Vui lòng kiểm tra các trường và thử lại.',

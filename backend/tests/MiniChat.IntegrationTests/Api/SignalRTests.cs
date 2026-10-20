@@ -597,6 +597,8 @@ public sealed class SignalRTests(PostgresFixture database) : IClassFixture<Postg
         }
         Assert.Equal(2, broken.AbortAttempts);
         using var sent = await Send(ownerClient, room, Guid.NewGuid());
+        var lifetime = Assert.IsType<BrokenConnectionLifetimeManager>(factory.Services.GetRequiredService<HubLifetimeManager<ChatHub>>());
+        Assert.Contains(broken.ConnectionId, lifetime.ExcludedMessageConnections);
         await NoEvent(messages);
         await subscriptions.DisconnectAsync(broken.ConnectionId);
         await subscriptions.DisconnectAsync(broken.ConnectionId); // Duplicate callback is harmless.
@@ -623,6 +625,12 @@ public sealed class SignalRTests(PostgresFixture database) : IClassFixture<Postg
     private sealed class BrokenConnectionLifetimeManager(ILogger<DefaultHubLifetimeManager<ChatHub>> logger)
         : DefaultHubLifetimeManager<ChatHub>(logger)
     {
+        public IReadOnlyList<string> ExcludedMessageConnections { get; private set; } = [];
+        public override Task SendGroupExceptAsync(string groupName, string methodName, object?[] args, IReadOnlyList<string> excludedConnectionIds, CancellationToken cancellationToken = default)
+        {
+            if (methodName == "MessageCreated") ExcludedMessageConnections = excludedConnectionIds.ToArray();
+            return base.SendGroupExceptAsync(groupName, methodName, args, excludedConnectionIds, cancellationToken);
+        }
         public override Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) =>
             connectionId == "broken-connection" ? Task.FromException(new InvalidOperationException(FailingPublication.Secret))
                 : base.RemoveFromGroupAsync(connectionId, groupName, cancellationToken);

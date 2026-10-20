@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot)
 $container = 'minichat-ui-' + [Guid]::NewGuid().ToString('N')
 $server = $null
-$variables = @('POSTGRES_PASSWORD', 'ConnectionStrings__MiniChat', 'Jwt__SigningKeyBase64', 'ASPNETCORE_ENVIRONMENT', 'ASPNETCORE_URLS', 'VITE_API_BASE_URL', 'API_PROXY_TARGET')
+$variables = @('POSTGRES_PASSWORD', 'ConnectionStrings__MiniChat', 'Jwt__SigningKeyBase64', 'ASPNETCORE_ENVIRONMENT', 'ASPNETCORE_URLS', 'VITE_API_BASE_URL', 'API_PROXY_TARGET', 'Cors__AllowedOrigins__0')
 $previous = @{}
 foreach ($key in $variables) { $previous[$key] = [Environment]::GetEnvironmentVariable($key) }
 Push-Location $root
@@ -21,6 +21,7 @@ try {
     if (!$ready) { throw 'PostgreSQL did not become ready' }
     $env:ConnectionStrings__MiniChat = "Host=127.0.0.1;Port=$port;Database=minichat_test;Username=minichat;Password=$env:POSTGRES_PASSWORD"
     $env:Jwt__SigningKeyBase64 = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+    $env:Cors__AllowedOrigins__0 = 'http://localhost:5174'
     $env:ASPNETCORE_ENVIRONMENT = 'Development'
     $env:ASPNETCORE_URLS = "http://127.0.0.1:$ApiPort"
     $env:VITE_API_BASE_URL = $env:ASPNETCORE_URLS

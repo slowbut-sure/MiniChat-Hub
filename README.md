@@ -202,3 +202,5 @@ Typing indicator qua SignalR: xem [thiết kế và cách kiểm tra](docs/typin
 Presence theo phòng: xem [thiết kế, giới hạn timeout và cách thử](docs/presence.md).
 
 Kiểm thử Kestrel/WebSocket thật và browser E2E, CI và failure artifacts: [hướng dẫn chạy](docs/end-to-end-tests.md).
+
+Review bảo mật và hiệu năng: [findings, rate limits, Origin và migration index](docs/review-findings.md). Sau khi cập nhật, áp dụng migration `QueryIndexes` theo hướng dẫn persistence; cấu hình origin frontend chính xác cho SignalR.

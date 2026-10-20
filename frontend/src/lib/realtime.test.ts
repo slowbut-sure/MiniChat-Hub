@@ -33,6 +33,22 @@ const session = (): Session => ({ user: { id: 'me', username: 'me' }, accessToke
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
 afterEach(async () => { clearSession(); await settle(); fake.handlers.clear(); fake.state = 'Disconnected'; vi.clearAllMocks(); fake.start.mockReset(); vi.useRealTimers() })
 
+it('does not poison the next login when transport stop rejects during logout', async () => {
+  const owner = session(); startSession(owner)
+  const first = new ChatConnection(owner)
+  first.acquire(); await settle()
+  fake.stop.mockRejectedValueOnce(new Error('transport already failed'))
+  clearSession(); await settle()
+  expect(fake.handlers.size).toBe(0)
+  expect(first.getSnapshot()).toBe('Disconnected')
+  fake.state = 'Disconnected' // The replacement transport starts disconnected.
+  const next = session(); startSession(next)
+  const replacement = new ChatConnection(next)
+  replacement.acquire(); await settle()
+  expect(fake.start).toHaveBeenCalledTimes(2)
+  expect(replacement.getSnapshot()).toBe('Connected')
+})
+
 it('bounds initial-start backoff, prevents parallel loops and permits a manual retry', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const owner = session(); startSession(owner)

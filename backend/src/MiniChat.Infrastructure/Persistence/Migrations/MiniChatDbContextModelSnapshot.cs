@@ -220,6 +220,10 @@ namespace MiniChat.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("RecipientId")
+                        .HasDatabaseName("IX_Notifications_UnreadRecipient")
+                        .HasFilter("\"ReadAtUtc\" IS NULL");
+
                     b.HasIndex("RoomId");
 
                     b.HasIndex("MessageId", "RoomId");
@@ -296,6 +300,9 @@ namespace MiniChat.Infrastructure.Persistence.Migrations
                     b.HasKey("RoomId", "UserId");
 
                     b.HasIndex("UserId", "RoomId");
+
+                    b.HasIndex("RoomId", "JoinedAtUtc", "UserId")
+                        .IsDescending(false, true, true);
 
                     b.ToTable("RoomMembers", (string)null);
                 });

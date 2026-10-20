@@ -20,6 +20,7 @@ internal sealed class NotificationConfiguration : IEntityTypeConfiguration<Notif
         builder.Property(notification => notification.ReadAtUtc).HasColumnType("timestamp with time zone");
         builder.HasIndex(notification => new { notification.RecipientId, notification.CreatedAtUtc, notification.Id })
             .IsDescending(false, true, true);
+        builder.HasIndex(notification => notification.RecipientId).HasFilter("\"ReadAtUtc\" IS NULL").HasDatabaseName("IX_Notifications_UnreadRecipient");
         builder.HasIndex(notification => new { notification.RecipientId, notification.MessageId, notification.Type }).IsUnique();
         builder.HasOne<ApplicationUser>().WithMany().HasForeignKey(notification => notification.RecipientId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<ChatRoom>().WithMany().HasForeignKey(notification => notification.RoomId).OnDelete(DeleteBehavior.Restrict);

@@ -18,6 +18,7 @@ until docker exec "$container" pg_isready -U minichat -d minichat_test >/dev/nul
   sleep 1 # Poll a readiness condition, not a race-masking test delay.
 done
 export ConnectionStrings__MiniChat="Host=127.0.0.1;Port=$port;Database=minichat_test;Username=minichat;Password=$POSTGRES_PASSWORD"
+export Cors__AllowedOrigins__0=http://localhost:5174
 export ASPNETCORE_ENVIRONMENT=Development
 export ASPNETCORE_URLS=http://127.0.0.1:5089
 export API_PROXY_TARGET="$ASPNETCORE_URLS"

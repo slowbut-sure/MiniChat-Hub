@@ -45,10 +45,13 @@ public sealed class PersistenceTests(PostgresFixture database) : IClassFixture<P
     }
 
     [Fact]
-    public async Task InitialMigration_IsAppliedAndMatchesModel()
+    public async Task Migrations_AreAppliedAndMatchModelAndQueryIndexes()
     {
         await using var context = database.CreateContext();
-        Assert.Single(await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(context.Database.GetMigrations(), await context.Database.GetAppliedMigrationsAsync());
+        var indexes = await context.Database.SqlQueryRaw<string>("SELECT indexdef AS \"Value\" FROM pg_indexes WHERE schemaname = 'public'").ToListAsync();
+        Assert.Contains(indexes, definition => definition.Contains("IX_Notifications_UnreadRecipient") && definition.Contains("ReadAtUtc") && definition.Contains("IS NULL"));
+        Assert.Contains(indexes, definition => definition.Contains("IX_RoomMembers_RoomId_JoinedAtUtc_UserId") && definition.Contains("JoinedAtUtc") && definition.Contains("DESC"));
         Assert.Empty(await context.Database.GetPendingMigrationsAsync());
         Assert.False(context.Database.HasPendingModelChanges());
         await context.Database.MigrateAsync(); // Applying twice is safe.

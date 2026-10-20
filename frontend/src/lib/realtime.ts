@@ -141,7 +141,7 @@ export class ChatConnection {
       }
     }).catch(async () => {
       // If group cleanup is uncertain, discard this transport rather than retain old groups.
-      if (this.valid() && epoch === this.epoch && this.connection.state === HubConnectionState.Connected) { this.roomReady?.(false); await this.connection.stop(); this.subscribed = null; this.setStatus('Disconnected') }
+      if (this.valid() && epoch === this.epoch && this.connection.state === HubConnectionState.Connected) { this.roomReady?.(false); await this.connection.stop().catch(() => undefined); this.subscribed = null; this.setStatus('Disconnected') }
     })
   }
   private dispose() {
@@ -157,7 +157,7 @@ export class ChatConnection {
     this.connection.off('MessageCreated'); this.connection.off('RoomAccessRevoked')
     this.connection.off('RoomPresenceSnapshot'); this.connection.off('RoomPresenceChanged')
     this.connection.off('UserTypingChanged'); this.connection.off('NotificationCreated'); this.connection.off('NotificationRead')
-    const transportStop = this.connection.stop()
+    const transportStop = this.connection.stop().catch(() => undefined)
     stopped = Promise.all([stopped, transportStop]).then(() => undefined)
   }
 }

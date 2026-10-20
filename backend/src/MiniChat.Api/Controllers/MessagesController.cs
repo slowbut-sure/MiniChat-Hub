@@ -14,12 +14,15 @@ namespace MiniChat.Api.Controllers;
 [ProducesResponseType<ProblemDetails>(401)]
 [ProducesResponseType<ProblemDetails>(403)]
 [ProducesResponseType<ProblemDetails>(404)]
+[ProducesResponseType<ProblemDetails>(429)]
+[ProducesResponseType<ProblemDetails>(413)]
 public sealed class MessagesController(MessageService messages) : ControllerBase
 {
     private Guid Caller => Guid.TryParse(User.FindFirstValue("sub"), out var id) && id != Guid.Empty
         ? id : throw new MessageFailure("unauthorized");
 
     [HttpPost]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("messages")]
     [ProducesResponseType<MessageDto>(201)]
     [ProducesResponseType<MessageDto>(200)]
     [ProducesResponseType<ProblemDetails>(409)]
