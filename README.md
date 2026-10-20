@@ -1,10 +1,18 @@
 # MiniChat Hub
 
 Ứng dụng chat nhóm phục vụ portfolio, thiết kế dùng ASP.NET Core .NET 10,
-PostgreSQL và SignalR cùng React + TypeScript. Repository hiện mới hoàn thành
-bước khởi tạo, CI, persistence EF Core/PostgreSQL, nền tảng API, Identity/JWT authentication và quản lý phòng/tin nhắn REST + SignalR MessageCreated.
+PostgreSQL và SignalR cùng React + TypeScript. Có authentication, phòng public/private,
+chat real-time, catch-up, mention notifications, typing, presence và bộ kiểm thử
+unit/integration/E2E. Docker Compose chạy frontend, backend và database cùng nhau.
 
-## Yêu cầu môi trường
+## Chạy toàn bộ bằng Docker
+
+Xem [hướng dẫn Docker Compose](docs/docker-compose.md): clone → tạo `.env` →
+database → migrations → backend/frontend → thử chat hai tài khoản.
+Compose chính chỉ mở web ở `http://localhost:8080`, không publish database/backend.
+Không cần .NET/Node trên host cho cách chạy này.
+
+## Yêu cầu môi trường phát triển trên host
 
 - .NET SDK **10.0.402**, khóa chính xác bằng `global.json` (không roll forward).
 - Node.js **24.21.0**, khóa bằng `.nvmrc`, `.node-version` và `frontend/package.json`.

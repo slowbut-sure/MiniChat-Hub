@@ -93,15 +93,18 @@ Tại root, lần đầu tạo file local và password ngẫu nhiên, không in 
 ```powershell
 if (Test-Path .env) { throw '.env already exists; keep your local configuration.' }
 $localPassword = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-(Get-Content .env.example) -replace '^POSTGRES_PASSWORD=$', "POSTGRES_PASSWORD=$localPassword" |
+$localKey = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+(Get-Content .env.example) -replace '^POSTGRES_PASSWORD=$', "POSTGRES_PASSWORD=$localPassword" `
+    -replace '^JWT_SIGNING_KEY_BASE64=$', "JWT_SIGNING_KEY_BASE64=$localKey" |
     Set-Content -Encoding utf8 .env
-Remove-Variable localPassword
-docker compose up -d --wait
+Remove-Variable localPassword, localKey
+docker compose -f compose.yaml -f compose.dev.yaml up -d --wait postgres
 ```
 
 `.env.example` không chứa secret. `.env` bị gitignore; không commit hoặc in
 `docker compose config` đầy đủ vì nó có thể chứa password (dùng `config --quiet`).
-Compose bind cổng localhost, có volume và healthcheck. Image PostgreSQL 18.3 dùng
+Compose chính không publish database. File compose.dev.yaml mở cổng localhost
+cho backend/EF chạy trên host, có volume và healthcheck. Image PostgreSQL 18.3 dùng
 volume tại `/var/lib/postgresql`. Nếu cổng 5432 bận, sửa POSTGRES_PORT trong .env.
 POSTGRES_USER/PASSWORD chỉ khởi tạo cluster mới; đổi .env không đổi password trong
 volume đã tồn tại.
@@ -127,7 +130,7 @@ hoặc biến môi trường; giá trị này được ưu tiên. Không truyề
 line, không commit connection string chứa password. `/health/live` chỉ là liveness,
 không chứng minh database đã có migration.
 
-Dừng local bằng `docker compose down`, dữ liệu trong volume được giữ. Không dùng
+Dừng local bằng `docker compose -f compose.yaml -f compose.dev.yaml down`, dữ liệu trong volume được giữ. Không dùng
 `down --volumes` với dữ liệu muốn giữ. Production áp dụng migration bằng bước vận
 hành có kiểm soát sau review/backup; startup API không gọi Migrate/EnsureCreated.
 

@@ -1,0 +1,5 @@
+# Optional: host-run dotnet/EF development only. Never use for deployment.
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"

@@ -1,0 +1,16 @@
+.git
+**/bin
+**/obj
+**/node_modules
+**/dist
+**/TestResults
+**/test-results
+**/playwright-report
+**/.env
+**/.env.*
+**/*.local
+**/*.pfx
+**/*.p12
+artifacts
+.codex
+.agents
