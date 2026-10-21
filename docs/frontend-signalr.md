@@ -82,8 +82,9 @@ npm exec playwright -- install chromium
 
 Playwright 1.64.1 dùng hai Chromium browser contexts, hai account thật và PostgreSQL cô lập.
 Kiểm tra truyền tin hai chiều, một hàng mỗi tin, đổi phòng, một socket Hub/context trong
-StrictMode, RoomAccessRevoked từ REST ngoài trang và socket đóng sau logout. Không bật
-trace/video/screenshot có thể chứa credentials. Unit tests kiểm tra event/REST hai thứ tự,
+StrictMode, RoomAccessRevoked từ REST ngoài trang và socket đóng sau logout. Playwright giữ
+trace/screenshot khi thất bại; chỉ dùng tài khoản test vì artifact có thể chứa credentials.
+Unit tests kiểm tra event/REST hai thứ tự,
 event trùng/đảo sequence/sai phòng, lease lifecycle và subscribe lại sau reconnect.
 Suite browser còn ngắt mạng một context, gửi 55 tin qua API thật, nối lại và xác minh
 toàn bộ tin xuất hiện không trùng. Unit tests thêm backoff hữu hạn, expiry khi offline,

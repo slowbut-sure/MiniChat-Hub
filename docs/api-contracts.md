@@ -1,6 +1,6 @@
-# Hợp đồng REST dự kiến
+# Hợp đồng REST hiện tại
 
-Auth đã triển khai tại `/api/auth`, xem [auth.md](auth.md). Phòng đã triển khai tại `/api/rooms`, xem [rooms.md](rooms.md). Tin nhắn REST đã triển khai, xem [messages.md](messages.md). Notification vẫn là thiết kế với base path `/api/v1`. JSON camelCase, ID UUID, timestamp ISO 8601 UTC, sequence chuỗi thập phân. Endpoint cần xác thực dùng `Authorization: Bearer <accessToken>`.
+Auth tại `/api/auth`, xem [auth.md](auth.md); phòng tại `/api/rooms`, xem [rooms.md](rooms.md); tin nhắn xem [messages.md](messages.md); notification tại `/api/notifications`, xem [notifications.md](notifications.md). Tất cả đã triển khai. JSON camelCase, ID UUID, timestamp ISO 8601 UTC, sequence chuỗi thập phân. Endpoint cần xác thực dùng `Authorization: Bearer <accessToken>`.
 
 ## Endpoint
 
@@ -19,8 +19,10 @@ Auth đã triển khai tại `/api/auth`, xem [auth.md](auth.md). Phòng đã tr
 | GET | `/api/rooms/{roomId}/members` | `cursor?, limit?` | `200 CursorPage<MemberDto>`; chỉ member |
 | POST | `/api/rooms/{roomId}/messages` | `{content, clientMessageId}` | `201 MessageDto`; retry trả `200 MessageDto` cũ |
 | GET | `/api/rooms/{roomId}/messages` | `beforeSequence?` hoặc `afterSequence?`, `throughSequence?`, `limit?` | `200 MessagePage` |
-| GET | `/notifications` | `cursor?, limit?, unreadOnly?` | `200 CursorPage<NotificationDto>` |
-| PUT | `/notifications/{notificationId}/read` | Không body | `200 NotificationDto`; idempotent, giữ thời điểm đọc đầu tiên |
+| GET | `/api/notifications` | `cursor?, limit?` | `200 CursorPage<NotificationDto>` |
+| GET | `/api/notifications/unread-count` | — | `200 {count}` |
+| PUT | `/api/notifications/{id}/read` | Không body | `204`; idempotent, giữ thời điểm đọc đầu tiên |
+| PUT | `/api/notifications/read-all` | Không body | `204`; đánh dấu các notification hiện có đã đọc |
 
 Không có REST endpoint gửi SignalR event trực tiếp. Không có Hub.SendMessage. Register trùng username đã chuẩn hóa trả `409 username_taken`. Login sai username/password trả cùng `401 invalid_credentials`, không cho biết username có tồn tại hay không. Server quyết định thời hạn JWT và trả `expiresAtUtc`; client không tự suy đoán thời hạn.
 
@@ -31,11 +33,11 @@ Không có REST endpoint gửi SignalR event trực tiếp. Không có Hub.SendM
 | UserDto | `id`, `username` |
 | RoomDto | `id`, `name`, `description` (string/null), `visibility`, `ownerId`, `createdAtUtc`, `isMember` (theo caller) |
 | MessageDto | `id`, `roomId`, `sender: {id, username}`, `content`, `createdAtUtc`, `clientMessageId`, `sequence` |
-| NotificationDto | `id`, `type: "mention"`, `roomId`, `messageId`, `createdAtUtc`, `readAtUtc` (string/null) |
+| NotificationDto | `id`, `type: "mention"`, `roomId`, `messageId`, `createdAtUtc`, `readAtUtc` (string/null), `preview` (string/null) |
 | CursorPage<T> | `items`, `nextCursor` (string/null), `hasMore` |
 | MessagePage | `items: MessageDto[]`, `hasMore`, `nextBeforeSequence` (string/null), `nextAfterSequence` (string/null), `highWatermarkSequence` |
 
-Không trả password hash, Identity internals, navigation property hoặc EF entity. Notification không mang chat content để tránh lộ lịch sử sau leave. Hợp đồng validate độ dài/nội dung theo [phạm vi](project-scope.md). Unknown room/user/permission theo [quyền](permissions.md).
+Không trả password hash, Identity internals, navigation property hoặc EF entity. REST notification chỉ trả preview khi caller còn membership; event NotificationCreated có preview=null. Hợp đồng validate độ dài/nội dung theo [phạm vi](project-scope.md). Unknown room/user/permission theo [quyền](permissions.md).
 
 Ví dụ payload gửi tin (các UUID chỉ minh họa định dạng hợp đồng):
 
@@ -50,7 +52,7 @@ Client tạo UUID mới cho một lần gửi mới và giữ cùng UUID/content
 
 ## Cursor danh sách
 
-Danh sách public/mine và notification sắp xếp mới nhất trước theo `(CreatedAtUtc DESC, Id DESC)`; cursor opaque base64url chứa tuple cuối và loại query/filter, server validate, không dùng offset. Cursor không cấp quyền truy cập; mỗi request vẫn lọc theo caller. `limit` mặc định 20, tối đa 100; ngoài 1–100 trả `400`. `unreadOnly` mặc định false. `nextCursor=null` nếu không còn trang.
+Danh sách public/mine và notification sắp xếp mới nhất trước theo `(CreatedAtUtc DESC, Id DESC)`; cursor opaque base64url chứa tuple cuối và loại query/filter, server validate, không dùng offset. Cursor không cấp quyền truy cập; mỗi request vẫn lọc theo caller. `limit` mặc định 20, tối đa 100; ngoài 1–100 trả `400`. Không có filter `unreadOnly` ở bản hiện tại. `nextCursor=null` nếu không còn trang.
 
 Cursor không phải snapshot dài hạn: join/leave, phòng mới hoặc read-state mới có thể thay đổi tập kết quả; client refresh trang đầu khi cần. Cursor sai định dạng hoặc sai filter trả `400 invalid_cursor`.
 
@@ -90,6 +92,7 @@ Lỗi REST trả `application/problem+json`, gồm `type`, `title`, `status`, `d
 | 403 | `membership_required`, `owner_required` |
 | 404 | `room_not_found`, `user_not_found`, `notification_not_found` |
 | 409 | `username_taken`, `owner_cannot_leave`, `private_room_required`, `idempotency_conflict` |
+| 413 / 429 | `request_too_large` / `rate_limited` |
 | 500 / 503 | `internal_error` / `service_unavailable`, `subscription_cleanup_failed`, `revocation_event_failed` |
 
 Không trả stack trace, SQL, connection string, token, password hoặc echo content vào error/log. Middleware chuẩn hóa cả auth/model-binding errors về ProblemDetails; response không body của Hub handshake không thuộc REST contract này.

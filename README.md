@@ -1,214 +1,293 @@
 # MiniChat Hub
 
-Ứng dụng chat nhóm phục vụ portfolio, thiết kế dùng ASP.NET Core .NET 10,
-PostgreSQL và SignalR cùng React + TypeScript. Có authentication, phòng public/private,
-chat real-time, catch-up, mention notifications, typing, presence và bộ kiểm thử
-unit/integration/E2E. Docker Compose chạy frontend, backend và database cùng nhau.
+A group chat application built with ASP.NET Core, PostgreSQL, SignalR and React.
+Messages are saved through REST, delivered live through SignalR, and recovered from
+the database after a connection drops. The project focuses on permissions, retries,
+concurrent writes and reconnects.
 
-## Chạy toàn bộ bằng Docker
+The interface is currently in Vietnamese. This README and the demo/interview guides
+are in English; detailed implementation notes are mostly in Vietnamese.
 
-Xem [hướng dẫn Docker Compose](docs/docker-compose.md): clone → tạo `.env` →
-database → migrations → backend/frontend → thử chat hai tài khoản.
-Compose chính chỉ mở web ở `http://localhost:8080`, không publish database/backend.
-Không cần .NET/Node trên host cho cách chạy này.
+## Implemented features
 
-## Yêu cầu môi trường phát triển trên host
+- Register and sign in with ASP.NET Core Identity and JWT.
+- Create public/private rooms, browse and join public rooms, and list your rooms.
+- Add users to a private room as its owner; list members and leave as a non-owner.
+- Send plain-text messages, load older history, and retry without duplicate messages.
+- Receive live messages and recover missed messages across multiple pages after reconnect.
+- Mention a member with `@username`; receive persistent notifications, mark them read
+  and synchronize read state across tabs.
+- See room-scoped presence and typing indicators, including users with multiple tabs.
+- Use a responsive interface with loading/error states and visible connection status.
 
-- .NET SDK **10.0.402**, khóa chính xác bằng `global.json` (không roll forward).
-- Node.js **24.21.0**, khóa bằng `.nvmrc`, `.node-version` và `frontend/package.json`.
-- npm **11.19.0**. `frontend/.npmrc` bật `engine-strict` để từ chối môi trường sai phiên bản.
-- Có kết nối tới NuGet và npm khi cài dependency lần đầu.
+![Two members chatting in a real room](docs/images/chat-desktop.png)
 
-Nếu dùng nvm hỗ trợ `.nvmrc`, chạy `nvm install` rồi `nvm use` tại root.
-Với nvm-windows, dùng `nvm install 24.21.0` và `nvm use 24.21.0`.
-Kiểm tra bằng `dotnet --version`, `node --version`, `npm --version`.
-Docker Desktop (Linux containers) cần cho PostgreSQL local và integration tests.
-Thiết lập biến môi trường theo [hướng dẫn persistence](docs/persistence.md); không có secret trong repository.
+Screenshots use dedicated demo accounts against the real Docker backend and PostgreSQL.
+They are not mockups. See the [3–5 minute demo](docs/demo-script.md).
 
-## Cấu trúc
+## Tech stack
+
+| Area | Technology |
+| --- | --- |
+| Backend | ASP.NET Core Web API, .NET 10, SignalR |
+| Authentication | ASP.NET Core Identity, JWT bearer tokens |
+| Persistence | PostgreSQL 18, EF Core 10, Npgsql |
+| Frontend | React, TypeScript, Vite, Tailwind CSS, React Router |
+| Backend tests | xUnit, WebApplicationFactory, PostgreSQL Testcontainers, real SignalR client/Kestrel |
+| Frontend tests | Vitest, React Testing Library, Playwright |
+| Delivery | GitHub Actions, multi-stage Docker builds, Docker Compose, Nginx |
+
+SDK **10.0.402**, Node **24.21.0** and npm **11.19.0** are pinned.
+NuGet uses central package management and lock files; npm uses `package-lock.json`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser["React client"] -->|"REST /api"| Api["MiniChat.Api: Controllers, Hub, publishers"]
+    Browser <-->|"SignalR /hubs/chat"| Api
+    Api --> Application["MiniChat.Application: Use cases and interfaces"]
+    Api --> Infrastructure["MiniChat.Infrastructure: EF Core, Identity, JWT"]
+    Infrastructure --> Application
+    Application --> Domain["MiniChat.Domain: Entities, MessageContent"]
+    Infrastructure --> Domain
+    Infrastructure --> DB[("PostgreSQL")]
+```
+
+Arrows between projects show compile-time dependencies. Domain and Application do
+not depend on ASP.NET Core or SignalR. Controllers and the Hub delegate work;
+Infrastructure implements persistence and Identity. The API implements event
+publishing with `IHubContext`. There is no generic repository or extra unit-of-work
+layer around EF Core.
 
 ```text
-backend/
-  MiniChat.slnx
-  Directory.Build.props
-  Directory.Packages.props
-  src/
-    MiniChat.Domain/
-    MiniChat.Application/
-    MiniChat.Infrastructure/
-    MiniChat.Api/
-  tests/MiniChat.UnitTests/
-  tests/MiniChat.IntegrationTests/
-frontend/
-docs/
-.github/workflows/ci.yml
-compose.yaml
-.env.example
+backend/src/             Four application projects
+backend/tests/           Unit and PostgreSQL/HTTP/SignalR integration tests
+frontend/src/            React application and component/unit tests
+frontend/tests/browser/  Browser E2E tests
+docs/                    Contracts, design notes and demo material
+.github/workflows/       Backend, frontend and E2E CI jobs
 ```
 
-Project references: Application → Domain; Infrastructure → Application, Domain;
-Api → Application, Infrastructure. Domain/Application không tham chiếu ASP.NET Core,
-SignalR, EF Core hoặc Identity. Infrastructure triển khai DbContext/Identity/migrations;
-Application có interface cấp sequence trong transaction, không có GenericRepository/UnitOfWork.
+### Sending a message
 
-`MiniChat.UnitTests` là project xUnit chung cho Domain/Application. Hiện chỉ Domain
-có logic để kiểm thử: `MessageContent`, bất biến và so sánh theo giá trị. Nó giữ nguyên
-plain text, từ chối null/whitespace, tối đa 2.000 UTF-16 code units; emoji ngoài BMP
-chiếm hai code units. Use case phòng được kiểm tra qua integration test PostgreSQL; xem [hướng dẫn phòng](docs/rooms.md).
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as REST / Application
+    participant D as PostgreSQL
+    participant S as SignalR publisher
+    C->>A: POST content + clientMessageId
+    A->>D: Check membership, lock, allocate room sequence
+    A->>D: Save message and mention notifications
+    D-->>A: Commit
+    A->>S: Publish MessageCreated DTO
+    S-->>C: Live event
+    A-->>C: Saved MessageDto
+    Note over C: Merge by ID; reconcile pending clientMessageId
+```
 
-## Chạy backend
+The server sets the sender, timestamp, ID and sequence. A database constraint on
+`(SenderId, ClientMessageId)` protects retries, including concurrent requests.
+Reusing a key with different content or a different room returns `409`.
+There is no `Hub.SendMessage`. REST and live events may arrive in either order.
+Failure to broadcast after commit does not turn a saved message into a failed save.
 
-Từ root repository:
+### Reconnecting and catching up
 
-Cấp JWT key theo [hướng dẫn auth](docs/auth.md) trước khi chạy API. Không có
-signing key mặc định; thiếu key sẽ làm startup thất bại. Test tự tạo key ngẫu nhiên.
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant H as Hub
+    participant A as REST history
+    C->>H: Reconnect with a valid token
+    C->>H: SubscribeRoom(currentRoom)
+    H-->>C: Membership checked; subscription acknowledged
+    Note over C: Keep merging live events during synchronization
+    C->>A: afterSequence=verifiedWatermark
+    A-->>C: Page + highWatermarkSequence H
+    loop More pages within H
+        C->>A: afterSequence=next; throughSequence=H
+        A-->>C: Next page
+    end
+    Note over C: Deduplicate, sort, then advance verified watermark
+```
 
-```sh
+Initial connection retries and automatic reconnect are bounded; the UI offers a
+manual retry after they stop. A new connection subscribes again. The first room
+load also subscribes before fetching history to avoid a subscription/snapshot gap.
+An out-of-order event cannot advance the verified cursor past missing messages.
+Switching rooms cancels previous synchronization. See [synchronization details](docs/frontend-signalr.md).
+
+## Run with Docker (recommended)
+
+Requires Docker Desktop/Engine with Linux containers and Docker Compose v2.
+No host .NET or Node installation is needed. Commands below use **PowerShell 7**.
+
+```powershell
+git clone https://github.com/slowbut-sure/MiniChat-Hub.git
+cd MiniChat-Hub
+if (Test-Path .env) { throw 'Keep your existing .env; add missing settings manually.' }
+$password = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$key = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+(Get-Content .env.example) -replace '^POSTGRES_PASSWORD=$', "POSTGRES_PASSWORD=$password" `
+    -replace '^JWT_SIGNING_KEY_BASE64=$', "JWT_SIGNING_KEY_BASE64=$key" |
+    Set-Content -Encoding utf8 .env
+Remove-Variable password, key
+docker compose config --quiet
+docker compose up -d --wait postgres
+docker compose build
+docker compose up --no-deps --abort-on-container-exit --exit-code-from migrations migrations
+# Continue only if migration exits with code 0.
+docker compose up -d --wait backend frontend
+```
+
+Open **http://localhost:8080**. Register two accounts in separate browser profiles
+or normal/incognito windows. Create a public room with one account and join it
+with the other. No account or password is seeded.
+
+Only Nginx is published to the host, on loopback. It serves the production frontend
+and proxies `/api` and `/hubs`, including negotiate and WebSocket upgrades.
+Backend runs non-root; PostgreSQL uses a persistent volume. Migrations run as a
+separate job before the API. `docker compose down` keeps the database volume.
+Do not use `down --volumes` for data you want to keep.
+
+See [Docker setup](docs/docker-compose.md) for the six-step guide, migration reruns,
+custom origins and deployment caveats.
+
+## Run locally for development
+
+Install the pinned .NET SDK, Node and npm versions above, plus Docker for PostgreSQL.
+Create `.env` using the Docker instructions, but run the API and Vite on the host:
+
+```powershell
+docker compose -f compose.yaml -f compose.dev.yaml up -d --wait postgres
+# Load the simple KEY=value file generated above into this terminal.
+Get-Content .env | ForEach-Object {
+    if ($_ -match '^([A-Z_][A-Z0-9_]*)=(.*)$') {
+        [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
+    }
+}
+$env:Jwt__SigningKeyBase64 = $env:JWT_SIGNING_KEY_BASE64
+dotnet tool restore
 dotnet restore backend/MiniChat.slnx --locked-mode
-dotnet build backend/MiniChat.slnx --no-restore
-dotnet test backend/MiniChat.slnx --no-build --no-restore
-dotnet run --project backend/src/MiniChat.Api --no-build --launch-profile http
+dotnet ef database update --project backend/src/MiniChat.Infrastructure --startup-project backend/src/MiniChat.Infrastructure
+dotnet run --project backend/src/MiniChat.Api --launch-profile http
 ```
 
-Mở [health endpoint](http://localhost:5080/health/live): `GET /health/live` trả
-HTTP 200, `text/plain`, body `Healthy`. Đây là liveness không cần đăng nhập,
-chỉ xác nhận process API đang chạy, không kiểm tra database/readiness. Dùng HTTP
-localhost cho bước phát triển này; cấu hình HTTPS triển khai sẽ được bổ sung sau.
-
-[Readiness](http://localhost:5080/health/ready) kiểm tra kết nối PostgreSQL, trả
-200 khi sẵn sàng hoặc 503 ProblemDetails khi chưa sẵn sàng. Development cung cấp
-[OpenAPI JSON](http://localhost:5080/openapi/v1.json). Xem [nền tảng API](docs/api-foundation.md)
-cho error contract, CORS, correlation ID, logging và cấu hình Production.
-
-Trước khi thao tác persistence, làm theo [PostgreSQL local và migration](docs/persistence.md).
-API không tự migrate khi khởi động. Unit tests riêng (không cần Docker):
-
-```sh
-dotnet test backend/tests/MiniChat.UnitTests
-```
-
-## Chạy frontend
-
-Mở terminal khác tại root:
+In another terminal:
 
 ```sh
 cd frontend
 npm ci
-npm run lint
-npm run typecheck
-npm run build
-npm test
 npm run dev
 ```
 
-Mở [frontend](http://localhost:5173). Đăng ký/đăng nhập và quản lý phòng dùng backend thật qua Vite proxy /api tới localhost:5080. Reload yêu cầu đăng nhập lại; token chỉ ở memory. `npm run preview` phục vụ bản build
-tại `http://localhost:4173`; `npm run test:watch` chạy Vitest trong chế độ watch.
-Vitest dùng jsdom + React Testing Library; đây không phải kiểm thử trình duyệt E2E.
+Open **http://localhost:5173**. Vite proxies API and Hub requests to port 5080.
+Development exposes [OpenAPI JSON](http://localhost:5080/openapi/v1.json),
+[liveness](http://localhost:5080/health/live) and
+[database readiness](http://localhost:5080/health/ready).
+The development Compose override publishes PostgreSQL on loopback; do not use it
+for deployment. Stop the Docker application first if sharing its database.
 
-## CI và kiểm tra tương đương ở local
+## Configuration
 
-[Workflow CI](.github/workflows/ci.yml) chạy trên mỗi `push` và `pull_request`,
-gồm hai job độc lập trên Ubuntu 24.04. Workflow chỉ cấp `contents: read`, không lưu
-Git credentials sau checkout; các action được pin bằng commit SHA của release.
-Không có PostgreSQL service khai báo riêng hoặc deploy job; không bỏ qua lỗi build/test.
-Integration tests dùng Testcontainers khởi chạy PostgreSQL trên Docker của runner.
+Never commit secrets. `.env` is ignored and excluded from Docker builds. Compose
+reads it; host-run .NET does not automatically read it.
 
-Backend cài SDK từ `global.json`, restore locked dependencies, build Release,
-chạy unit test, xác minh Docker rồi chạy persistence/HTTP integration tests ở bước riêng.
-WebApplicationFactory dùng PostgreSQL Testcontainers cô lập và áp dụng migration thật.
-Các bước test xuất TRX; workflow upload kết quả đã có kể cả
-khi test thất bại; artifact `backend-test-results` được giữ 7 ngày, tải tại trang
-run trong tab Actions. Nếu restore/build thất bại trước bước test thì không có
-test results để upload. Thiếu file TRX sau khi chạy test cũng được báo lỗi.
+| Setting | Purpose / default |
+| --- | --- |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Database credentials; password must be supplied |
+| `POSTGRES_HOST`, `POSTGRES_PORT` | Host: `localhost:5432`; Compose overrides to `postgres:5432` |
+| `JWT_SIGNING_KEY_BASE64` | Compose input: Base64 of at least 32 random bytes |
+| `Jwt__SigningKeyBase64` | API setting; mapped by Compose or exported for host development |
+| `Jwt__Issuer`, `Jwt__Audience`, `Jwt__LifetimeMinutes` | API defaults: `MiniChatHub`, `MiniChatHub.Client`, `30` |
+| `APP_BIND_ADDRESS`, `APP_PORT`, `APP_ORIGIN` | Compose: `127.0.0.1`, `8080`, `http://localhost:8080` |
+| `Cors__AllowedOrigins__0` | Exact browser origin; Compose maps APP_ORIGIN; Development allows `http://localhost:5173` |
+| `ConnectionStrings__MiniChat` | Optional secret-bearing alternative to POSTGRES_*; takes precedence |
+| `VITE_API_BASE_URL` | Frontend build setting, empty for same-origin REST/Hub URLs; never put secrets here |
+| `API_PROXY_TARGET` | Vite proxy override; default `http://localhost:5080` |
+| `TrafficLimits__*` | HTTP/Hub quotas; see [review findings](docs/review-findings.md) |
 
-Frontend cài Node từ `.nvmrc` và npm từ `packageManager` trong `frontend/package.json`,
-rồi chạy `npm ci`, lint, typecheck, build và `npm test`. Repository đã có test
-`frontend/src/App.test.tsx` kiểm tra auth, protected route, expiry và room pagination bằng Vitest/React Testing Library.
-Không dùng `--passWithNoTests`: mất test hoặc test lỗi sẽ làm job thất bại.
+Keep APP_ORIGIN consistent with the browser URL, including scheme and port.
+Changing a password in `.env` does not change an existing database volume's password.
 
-Sau khi cài đúng SDK/Node/npm ở phần yêu cầu môi trường, chạy tại root:
+## Tests
+
+Run from the repository root with Docker available:
 
 ```sh
 dotnet restore backend/MiniChat.slnx --locked-mode
-dotnet build backend/MiniChat.slnx --configuration Release --no-restore
-dotnet test backend/tests/MiniChat.UnitTests --configuration Release --no-build --no-restore --logger trx --results-directory backend/TestResults/unit
-docker info
-dotnet test backend/tests/MiniChat.IntegrationTests --configuration Release --no-build --no-restore --logger trx --results-directory backend/TestResults/integration
-```
-
-TRX local nằm trong `backend/TestResults/` và được `.gitignore` bỏ qua. Tiếp tục:
-
-```sh
+dotnet build backend/MiniChat.slnx -c Release --no-restore
+dotnet test backend/MiniChat.slnx -c Release --no-build --no-restore
 cd frontend
 npm ci
 npm run lint
 npm run typecheck
 npm run build
 npm test
+npm exec playwright -- install chromium
+cd ..
 ```
 
-Kết quả chạy local không thay thế kết quả run thực tế trên GitHub Actions.
+Backend integration tests create isolated PostgreSQL containers and apply migrations.
+Real-time tests host Kestrel on a dynamic port and use the real .NET SignalR client.
+They cover permissions, duplicate/concurrent sends, revocation and recipient isolation.
+Frontend tests cover auth expiry, message reconciliation, catch-up and notifications.
 
-## Dependency và cấu hình
+For isolated browser E2E on Windows, run `./frontend/tests/run-live.ps1 -Browser`
+from PowerShell. On Linux/macOS, use `bash frontend/tests/run-e2e.sh`.
+To test an already-running Docker stack:
 
-- Nullable reference types và implicit usings bật chung trong `backend/Directory.Build.props`.
-- NuGet dùng Central Package Management trong `backend/Directory.Packages.props`;
-  pin version và lưu `packages.lock.json` cho từng project. EF/Identity 10.0.13,
-  Npgsql EF provider 10.0.3, Testcontainers 4.16.0; dotnet-ef 10.0.13 được khóa
-  trong `.config/dotnet-tools.json`. API dùng health checks của shared framework.
-- Frontend pin version chính xác, lưu `package-lock.json`; dùng `npm ci` để cài lại.
-- TypeScript 6 được chọn vì tương thích với peer dependency của typescript-eslint
-  đã pin; không tự nâng major khi cài lại. Node types theo major 24.
-- Khi chủ động thay dependency: sửa version, chạy `dotnet restore backend/MiniChat.slnx`
-  hoặc `npm install` trong frontend để cập nhật lock file, rồi chạy lại các kiểm tra.
-- Tailwind dùng [Vite plugin chính thức](https://tailwindcss.com/docs/installation/using-vite).
-  Phiên bản package được đối chiếu npm/NuGet; [Vite](https://vite.dev/guide/) và
-  [xUnit 2.9.3](https://www.nuget.org/packages/xunit/2.9.3) cung cấp tài liệu công cụ.
+```powershell
+cd frontend
+$env:E2E_BASE_URL = 'http://localhost:8080'
+npm exec playwright -- test
+Remove-Item Env:E2E_BASE_URL
+```
 
-Không commit secret. `.env` và biến thể local được bỏ qua; chỉ commit `.env.example`
-chứa placeholder khi cần cấu hình ở bước sau. Không log token, password hoặc chat content.
+Use a dedicated test database: browser tests create accounts, rooms and messages.
+Tests use independent browser contexts and bounded condition waits. Failure traces
+and screenshots are retained; they may contain test credentials, so never use real accounts.
+[GitHub Actions](.github/workflows/ci.yml) runs backend, frontend and E2E jobs on
+push/PR with artifacts and no deployment job. Local results do not certify a
+GitHub-hosted run. See [test infrastructure](docs/end-to-end-tests.md).
 
-## Tài liệu và phần chưa triển khai
+## Contracts and engineering notes
 
-- [Phạm vi](docs/project-scope.md)
-- [Kiến trúc](docs/architecture.md)
-- [Quyền](docs/permissions.md)
-- [REST contracts](docs/api-contracts.md)
-- [Realtime contracts](docs/realtime-contracts.md)
-- [Persistence và PostgreSQL local](docs/persistence.md)
-- [Nền tảng API và cấu hình môi trường](docs/api-foundation.md)
-- [Identity/JWT authentication](docs/auth.md)
+- [REST API contract](docs/api-contracts.md) and [real-time contract](docs/realtime-contracts.md)
+- [Architecture](docs/architecture.md), [permissions](docs/permissions.md), [message transactions](docs/messages.md)
+- [Connection lifecycle](docs/connection-lifecycle.md), [notifications](docs/notifications.md), [presence](docs/presence.md)
+- [Review findings and risks](docs/review-findings.md)
+- [Demo script](docs/demo-script.md) and [technical interview notes](docs/interview-notes.md)
 
-Các tài liệu mô tả đích thiết kế, không phải danh sách tính năng đã hoàn thành.
-Persistence, Identity store, Docker Compose và PostgreSQL Testcontainers đã có.
-Mention notification backend và Playwright kiểm thử chat đã có.
-Giao diện notification: [chuông, badge, phân trang và đồng bộ nhiều tab](docs/frontend-notifications.md).
+## Current limitations
 
-Tin nhắn REST: xem [hợp đồng, transaction và cách chạy thử](docs/messages.md).
+- **One backend instance.** Registry, presence, typing and Hub quotas are in memory.
+  Restart reconstructs presence from new connections. Network loss is detected by
+  connection timeout, not instantly.
+- **No durable outbox.** A process can die after commit but before broadcast.
+  History remains in PostgreSQL; reconnect, reopening the room or a later event
+  can trigger recovery. There is no continuous polling or guaranteed delivery
+  deadline for a missed final event.
+- **No refresh tokens.** JWT expiry requires signing in again. Access tokens are
+  memory-only; reloading the page also requires sign-in. Client logout does not
+  revoke an already-issued JWT on the server.
+- **Limited room administration.** Owners cannot leave, remove members or transfer
+  ownership. No direct messages, voice/video, file uploads, OAuth, bots or payments.
+- **Local deployment defaults.** Public hosting needs TLS, trusted-proxy setup and
+  operational secret/backup management. With the included Nginx proxy, users share
+  IP-based quotas; user-based message limits remain separate.
+- No measured concurrent-user capacity or latency target is claimed.
 
-SignalR: xem [Hub, JWT, lỗi publish và giới hạn một instance](docs/signalr.md).
+## Short roadmap
 
-Connection lifecycle: [multi-tab, disconnect, thu hồi quyền và partial failure](docs/connection-lifecycle.md).
+Potential next steps, **not implemented**: a durable outbox, deployment-specific TLS
+and trusted-proxy configuration, measured load tests, and an English UI.
+Multi-instance operation needs coordinated event delivery, revocation and presence;
+adding replicas alone is not supported.
 
-Frontend auth/phòng: [chạy local, session memory, routing và giới hạn](docs/frontend-auth-rooms.md).
+## License
 
-Frontend chat REST: [lịch sử, composer, retry và cuộn](docs/frontend-messages.md).
-
-Mention notifications backend: [cú pháp, APIs, bảo mật preview và multi-tab events](docs/notifications.md).
-
-Frontend SignalR: [session connection, reconnect và message synchronization](docs/frontend-signalr.md).
-Kiểm tra bằng hai Chromium contexts: `./frontend/tests/run-live.ps1 -Browser`
-(cài Chromium trước với `npm exec playwright -- install chromium` trong frontend).
-
-Kiểm thử UI phòng với hai tài khoản và PostgreSQL thật (PowerShell, Docker đang chạy,
-đã `npm ci` trong frontend): `./frontend/tests/run-live.ps1` từ repository root.
-Script dùng database riêng và tự dọn sau kiểm thử. Các kiểm tra frontend thường ngày:
-`npm run lint`, `npm run typecheck`, `npm run build`, `npm test` trong `frontend`.
-
-Typing indicator qua SignalR: xem [thiết kế và cách kiểm tra](docs/typing.md). Không lưu database, tự hết hạn và tổng hợp nhiều tab theo user.
-
-Presence theo phòng: xem [thiết kế, giới hạn timeout và cách thử](docs/presence.md).
-
-Kiểm thử Kestrel/WebSocket thật và browser E2E, CI và failure artifacts: [hướng dẫn chạy](docs/end-to-end-tests.md).
-
-Review bảo mật và hiệu năng: [findings, rate limits, Origin và migration index](docs/review-findings.md). Sau khi cập nhật, áp dụng migration `QueryIndexes` theo hướng dẫn persistence; cấu hình origin frontend chính xác cho SignalR.
+Licensed under the [MIT License](LICENSE), as confirmed by the repository owner.
+Third-party dependencies retain their own licenses.

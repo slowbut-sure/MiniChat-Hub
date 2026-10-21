@@ -115,7 +115,7 @@ terminal PowerShell hiện tại (không thêm quote hoặc dòng nhiều dòng 
 
 ```powershell
 Get-Content .env | ForEach-Object {
-    if ($_ -match '^([A-Z_]+)=(.*)$') {
+    if ($_ -match '^([A-Z_][A-Z0-9_]*)=(.*)$') {
         [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
     }
 }

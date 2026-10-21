@@ -10,6 +10,7 @@ Triển khai hiện tại: [signalr.md](signalr.md), [notifications.md](notifica
 | --- | --- | --- | --- |
 | `SubscribeRoom` | `roomId` (UUID string) | `HubResult<{roomId}>` | Kiểm tra membership hiện tại rồi thêm connection vào group; idempotent |
 | `UnsubscribeRoom` | `roomId` (UUID string) | `HubResult<{roomId}>` | Gỡ chính connection khỏi group; idempotent, không thay membership |
+| `SetTyping` | `roomId`, `isTyping` | HubResult | Member đang subscribe; rate limit riêng và typing lease, xem [typing.md](typing.md) |
 
 `HubResult<T>` là `{success: true, data: T, error: null}` hoặc `{success: false, data: null, error: {code, message, traceId}}`. Lỗi nghiệp vụ dự kiến dùng code `validation_failed`, `room_not_found`, `membership_required` theo chính sách REST; lỗi vận hành đã xử lý dùng `service_unavailable`. Transport disconnect/auth handshake failure phải được client xử lý riêng, không bảo đảm nhận được result. Không expose exception/stack trace.
 
@@ -26,7 +27,7 @@ Hub không có `SendMessage`, `JoinRoom`, `LeaveRoom` hoặc thao tác lưu busi
 
 Server tạo room group từ UUID chuẩn lowercase dạng D. Notification dùng Clients.User với user identifier từ JWT sub, gồm các tab/thiết bị của user trên instance. Room group chỉ gồm connection đã gọi SubscribeRoom thành công. Người gửi chỉ nhận MessageCreated qua Hub nếu đã subscribe; REST luôn trả MessageDto khi lưu thành công. Gửi retry không phát thêm event; retry mark-read có thể phát lại NotificationRead để các tab đối soát.
 
-Có RoomAccessRevoked khi rời phòng; chưa có event presence hoặc thêm membership. Phòng mới được owner thêm vào xuất hiện khi client refresh danh sách hoặc đối soát định kỳ. User group không mang nội dung message; không cần subscribe room để nhận notification của chính mình.
+Có RoomAccessRevoked khi rời phòng, UserTypingChanged và các event presence mô tả bên dưới. Chưa có event thêm membership; phòng mới được owner thêm xuất hiện khi client tải lại danh sách. Không cần subscribe room để nhận notification của chính mình.
 
 ## Luồng bình thường
 
@@ -53,8 +54,8 @@ REST response và event có thể đến theo thứ tự bất kỳ, thậm chí
 
 Client giữ theo phòng một `lastSyncedSequence` đại diện mốc đã đồng bộ, tách biệt với sequence lớn nhất vừa thấy từ event. Không nâng mốc chỉ vì nhận một event lớn hơn: có thể bỏ lỡ tin ở giữa. Group không được tự coi là khôi phục sau reconnect.
 
-1. JWT còn hạn: reconnect theo backoff có giới hạn và jitter. JWT hết hạn: ngừng retry auth, yêu cầu đăng nhập lại.
-2. Tải lại `/api/rooms/mine`, xóa trạng thái phòng không còn quyền. Với phòng đang mở, đăng ký handler trước rồi gọi SubscribeRoom; buffer event trong lúc đồng bộ.
+1. JWT còn hạn: initial retry 0/1/2/5/10 giây; automatic reconnect 0/2/10/30 giây, không jitter hiện tại. JWT hết hạn: ngừng retry auth, yêu cầu đăng nhập lại.
+2. Với phòng đang mở, handler đã được đăng ký trước khi start; gọi SubscribeRoom để kiểm tra membership lại và merge event trong lúc đồng bộ. Không tự tải lại toàn bộ danh sách phòng trên mỗi reconnect.
 3. Sau ack, gọi REST `afterSequence=lastSyncedSequence`. Trang đầu trả mốc `H=highWatermarkSequence`; tải hết các trang tới H bằng cùng `throughSequence=H`, merge/dedup theo sequence. Chỉ nâng mốc đến H sau khi các trang hoàn tất thành công. Nếu lỗi, giữ mốc trước đó hoặc mốc prefix đã xác minh, retry không mất tin.
 4. Merge event buffer và sắp xếp. Event > H không làm bỏ qua khoảng trống; tiếp tục REST catch-up từ H để xác minh khoảng mới. Event <= H bị dedup.
 5. Nếu mở phòng lần đầu, subscribe trước rồi tải trang mới nhất, nhận mốc H làm baseline cho tin tương lai; lịch sử trước trang này được tải riêng bằng beforeSequence khi cuộn lên. Không hiểu baseline này là đã tải toàn bộ lịch sử.
@@ -78,7 +79,7 @@ sequenceDiagram
     C->>R: Reconcile events newer than H
 ```
 
-Khi phát hiện gap, focus lại tab, mở lại phòng hoặc reconnect, chạy catch-up. Trong lúc màn hình chat đang hoạt động, đối soát REST mỗi 30 giây cho phòng đang mở, danh sách phòng và notification để phục hồi cả trường hợp publish thất bại nhưng connection không rớt. Không chạy nhiều catch-up song song cho cùng phòng; retry có backoff, dừng khi logout/mất quyền. Khoảng 30 giây là lựa chọn thiết kế, không phải SLA. Trong thời gian offline không cam kết notification tức thời.
+Event mới vượt watermark, mở lại phòng hoặc reconnect kích hoạt đồng bộ. Không polling REST mỗi 30 giây và không tự catch-up chỉ vì focus tab. Nếu publish cuối cùng thất bại mà không có event sau hoặc reconnect, client chưa phát hiện ngay; mở lại phòng để đối soát. Mỗi phòng có một vòng đồng bộ hợp lệ; lỗi HTTP hiển thị nút thử lại, không tự lặp vô hạn. Logout/mất quyền hủy đồng bộ.
 
 NotificationRead có thể tới trước NotificationCreated hoặc REST response cũ. Client giữ read-state mới nhất theo ID và không chuyển đã đọc về chưa đọc; REST là nguồn đối soát. Không dùng thứ tự nhận event làm thứ tự nghiệp vụ.
 
