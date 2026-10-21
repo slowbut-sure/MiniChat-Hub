@@ -121,6 +121,11 @@ Switching rooms cancels previous synchronization. See [synchronization details](
 
 ## Run with Docker (recommended)
 
+The demo runs on your own computer; no paid cloud account, VPS or domain is required.
+It is available on localhost while Docker and your computer are running, not at a
+public HTTPS URL. See [local demo deployment](docs/demo-deployment.md) for checks,
+restart recovery and application rollback. There is no automatic cloud deployment.
+
 Requires Docker Desktop/Engine with Linux containers and Docker Compose v2.
 No host .NET or Node installation is needed. Commands below use **PowerShell 7**.
 
