@@ -25,7 +25,7 @@ for deeper questions rather than reading code throughout the demo.
 | 1:50–2:20 | A sends `Hello @<B's actual username>`. Open B's notification bell. | The server selects recipients. Message and notification commit together. Open the notification to locate its message. |
 | 2:20–3:30 | Set B's DevTools Network to Offline. Wait until its status leaves Connected. A sends two messages. Restore B's network; use **Kết nối lại** if offered. | Reconnect restores transport; resubscribe checks permission and REST catch-up restores missed messages. Detection/backoff can take tens of seconds. |
 | 3:30–4:10 | B leaves and confirms. A stays. | B returns to room selection, loses access and disappears from presence. Database membership decides permission. |
-| 4:10–4:40 | Show test commands and limitations. | Real PostgreSQL and SignalR tests are included. One instance, no outbox, no refresh token; no unmeasured capacity claims. |
+| 4:10–4:40 | Show test commands and limitations. | PostgreSQL/SignalR tests and a transactional outbox with retries are included. One instance, duplicate events possible, no offline SignalR queue or refresh token; no unmeasured capacity claims. |
 
 For a three-minute slot, shorten the introduction and skip typing. Keep reconnect
 or explain it using the diagram if the timeout would exceed the slot. Do not

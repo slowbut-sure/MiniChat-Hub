@@ -340,24 +340,37 @@ public sealed class SignalRTests(PostgresFixture database) : IClassFixture<Postg
     [Fact]
     public async Task PublishFailure_AfterCommit_PreservesRestResultAndDoesNotRepublishRetry()
     {
-        await using var original = new ApiFactory(database.ConnectionString);
+        await using var original = new ApiFactory(database.ConnectionString, runOutbox: false);
         var failure = new FailingPublication(database);
         await using var factory = original.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.AddSingleton<HubLifetimeManager<ChatHub>>(sp => new FailingLifetimeManager(sp.GetRequiredService<ILogger<DefaultHubLifetimeManager<ChatHub>>>(), failure))));
         var user = await User(factory);
         using var client = user.Client;
         var room = await Room(client);
+        failure.RoomId = room;
         var key = Guid.NewGuid();
         using var sent = await Send(client, room, key);
         Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
         var dto = (await sent.Content.ReadFromJsonAsync<MessageDto>())!;
+        var worker = new OutboxWorker(factory.Services.GetRequiredService<IServiceScopeFactory>(),
+            factory.Services.GetRequiredService<ILogger<OutboxWorker>>());
+        // Dispatch is independent of the request and REST retry does not enqueue another event.
+        using var dispatchTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (failure.Calls == 0) Assert.True(await worker.DispatchOneAsync(dispatchTimeout.Token));
         Assert.True(failure.SawCommittedRow);
         Assert.Equal(1, failure.Calls);
         using var retry = await Send(client, room, key);
         Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
         Assert.Equal(dto, await retry.Content.ReadFromJsonAsync<MessageDto>());
         Assert.Equal(1, failure.Calls);
-        Assert.Contains(original.Logs.Entries, line => line.Contains("publish failed after commit"));
+        await using (var db = database.CreateContext())
+        {
+            var pending = Assert.Single(await db.OutboxEvents.Where(item => item.TargetId == room).ToListAsync());
+            Assert.Null(pending.ProcessedAtUtc);
+            Assert.Equal(1, pending.Attempts);
+            Assert.Equal("InvalidOperationException", pending.LastErrorType);
+        }
+        Assert.Contains(original.Logs.Entries, line => line.Contains("Outbox event") && line.Contains("failed"));
         Assert.DoesNotContain(original.Logs.Entries, line => line.Contains(dto.Content) || line.Contains(FailingPublication.Secret));
         Assert.Equal(dto, Assert.Single((await client.GetFromJsonAsync<MessagePage>($"/api/rooms/{room}/messages?afterSequence=0"))!.Items));
     }
@@ -366,11 +379,15 @@ public sealed class SignalRTests(PostgresFixture database) : IClassFixture<Postg
     {
         public const string Secret = "DO_NOT_LOG_TRANSPORT_EXCEPTION";
         public int Calls { get; private set; }
+        public Guid RoomId { get; set; }
         public bool SawCommittedRow { get; private set; }
         public async Task Publish(object?[] args)
         {
+            var payload = Assert.IsType<System.Text.Json.JsonElement>(Assert.Single(args));
+            var message = System.Text.Json.JsonSerializer.Deserialize<MessageDto>(payload,
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+            if (message.RoomId != RoomId) return;
             Calls++;
-            var message = Assert.IsType<MessageDto>(Assert.Single(args));
             await using var db = database.CreateContext();
             SawCommittedRow = await db.Messages.AnyAsync(m => m.Id == message.Id);
             throw new InvalidOperationException(Secret + message.Content);
@@ -598,6 +615,7 @@ public sealed class SignalRTests(PostgresFixture database) : IClassFixture<Postg
         Assert.Equal(2, broken.AbortAttempts);
         using var sent = await Send(ownerClient, room, Guid.NewGuid());
         var lifetime = Assert.IsType<BrokenConnectionLifetimeManager>(factory.Services.GetRequiredService<HubLifetimeManager<ChatHub>>());
+        await lifetime.MessagePublished.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Contains(broken.ConnectionId, lifetime.ExcludedMessageConnections);
         await NoEvent(messages);
         await subscriptions.DisconnectAsync(broken.ConnectionId);
@@ -626,9 +644,14 @@ public sealed class SignalRTests(PostgresFixture database) : IClassFixture<Postg
         : DefaultHubLifetimeManager<ChatHub>(logger)
     {
         public IReadOnlyList<string> ExcludedMessageConnections { get; private set; } = [];
+        public TaskCompletionSource MessagePublished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override Task SendGroupExceptAsync(string groupName, string methodName, object?[] args, IReadOnlyList<string> excludedConnectionIds, CancellationToken cancellationToken = default)
         {
-            if (methodName == "MessageCreated") ExcludedMessageConnections = excludedConnectionIds.ToArray();
+            if (methodName == "MessageCreated")
+            {
+                ExcludedMessageConnections = excludedConnectionIds.ToArray();
+                MessagePublished.TrySetResult();
+            }
             return base.SendGroupExceptAsync(groupName, methodName, args, excludedConnectionIds, cancellationToken);
         }
         public override Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) =>

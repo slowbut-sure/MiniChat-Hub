@@ -24,6 +24,7 @@ public static class DependencyInjection
             options.Password.RequireNonAlphanumeric = false;
         }).AddEntityFrameworkStores<MiniChatDbContext>().AddPasswordValidator<AccountPasswordValidator>();
         services.AddScoped<IRoomSequenceAllocator, PostgresRoomSequenceAllocator>();
+        services.AddScoped<MiniChat.Application.Outbox.IOutboxStore, OutboxStore>();
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IIdentityAccounts, IdentityAccounts>();
         services.AddScoped<IAccessTokenIssuer, JwtTokenIssuer>();

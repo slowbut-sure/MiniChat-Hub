@@ -18,6 +18,7 @@ are in English; detailed implementation notes are mostly in Vietnamese.
 - Mention a member with `@username`; receive persistent notifications, mark them read
   and synchronize read state across tabs.
 - See room-scoped presence and typing indicators, including users with multiple tabs.
+- Persist message/notification events in a transactional outbox and retry publication.
 - Use a responsive interface with loading/error states and visible connection status.
 
 ![Two members chatting in a real room](docs/images/chat-desktop.png)
@@ -79,10 +80,11 @@ sequenceDiagram
     participant S as SignalR publisher
     C->>A: POST content + clientMessageId
     A->>D: Check membership, lock, allocate room sequence
-    A->>D: Save message and mention notifications
+    A->>D: Save message, mention notifications and outbox events
     D-->>A: Commit
-    A->>S: Publish MessageCreated DTO
+    S->>D: Worker claims committed event; closes transaction
     S-->>C: Live event
+    S->>D: Acknowledge or schedule retry
     A-->>C: Saved MessageDto
     Note over C: Merge by ID; reconcile pending clientMessageId
 ```
@@ -92,6 +94,9 @@ The server sets the sender, timestamp, ID and sequence. A database constraint on
 Reusing a key with different content or a different room returns `409`.
 There is no `Hub.SendMessage`. REST and live events may arrive in either order.
 Failure to broadcast after commit does not turn a saved message into a failed save.
+The outbox worker retries publication; events carry `eventId` and `version`.
+Clients deduplicate because a send can succeed before its acknowledgement is saved.
+See [transactional outbox](docs/transactional-outbox.md).
 
 ### Reconnecting and catching up
 
@@ -271,10 +276,9 @@ GitHub-hosted run. See [test infrastructure](docs/end-to-end-tests.md).
 - **One backend instance.** Registry, presence, typing and Hub quotas are in memory.
   Restart reconstructs presence from new connections. Network loss is detected by
   connection timeout, not instantly.
-- **No durable outbox.** A process can die after commit but before broadcast.
-  History remains in PostgreSQL; reconnect, reopening the room or a later event
-  can trigger recovery. There is no continuous polling or guaranteed delivery
-  deadline for a missed final event.
+- **Outbox is not offline delivery.** Durable publication attempts can repeat;
+  SignalR success does not acknowledge client receipt. History/catch-up remain
+  necessary. There is no automatic outbox retention cleanup or backlog alerting yet.
 - **No refresh tokens.** JWT expiry requires signing in again. Access tokens are
   memory-only; reloading the page also requires sign-in. Client logout does not
   revoke an already-issued JWT on the server.
@@ -287,7 +291,7 @@ GitHub-hosted run. See [test infrastructure](docs/end-to-end-tests.md).
 
 ## Short roadmap
 
-Potential next steps, **not implemented**: a durable outbox, deployment-specific TLS
+Potential next steps, **not implemented**: outbox retention/alerting, deployment-specific TLS
 and trusted-proxy configuration, measured load tests, and an English UI.
 Multi-instance operation needs coordinated event delivery, revocation and presence;
 adding replicas alone is not supported.

@@ -141,10 +141,10 @@ public sealed class ConnectionRegistry(IHubContext<ChatHub> hub, ILogger<Connect
         catch (Exception exception) { logger.LogWarning("Typing event failed; type {ExceptionType}", exception.GetType().Name); }
     }
 
-    public async Task PublishMessageAsync(MiniChat.Application.Messages.MessageDto message, CancellationToken ct)
+    public async Task PublishMessageAsync(Guid roomId, object payload, CancellationToken ct)
     {
         await using var lease = await EnterAsync(ct);
-        await SendRoomAsync(message.RoomId, "MessageCreated", message, ct);
+        await SendRoomAsync(roomId, "MessageCreated", payload, ct);
     }
 
     // Caller holds the gate. Group removal/abort may fail, but revoked subscriptions

@@ -54,13 +54,14 @@ Read-all không đánh dấu những notification được insert sau snapshot c
 
 | Event | Payload | Đích |
 |---|---|---|
-| NotificationCreated | NotificationDto, **preview luôn null** | Clients.User(recipientId) |
-| NotificationRead | `{notificationId,readAtUtc}` | Clients.User(callerId) |
+| NotificationCreated | NotificationDto + eventId/version, **preview luôn null** | Clients.User(recipientId) |
+| NotificationRead | `{notificationId,readAtUtc,eventId,version}` | Clients.User(callerId) |
 
-Chỉ publish sau commit, dùng thời hạn 5 giây; lỗi publish chỉ ghi event name và exception
-type, không log nội dung/token hoặc trả lỗi lưu giả. Không cần SubscribeRoom để nhận.
-Hai connection cùng JWT sub đều nhận; user khác không nhận. Retry mark-read có thể phát
-lại NotificationRead để phục hồi một event trước bị mất.
+Outbox ghi cùng transaction với tạo notification hoặc cập nhật trạng thái đọc.
+Worker publish sau commit với timeout 5 giây và retry/backoff; payload thêm eventId/version.
+Log chỉ eventId/attempt/exception type, không nội dung/token. Không cần SubscribeRoom để nhận.
+Hai connection cùng JWT sub đều nhận; user khác không nhận. Mỗi read/read-all hợp lệ
+vẫn tạo invalidation để đồng bộ tab, kể cả khi đã đọc. Worker có thể phát lại cùng eventId.
 
 Với read-all, `notificationId=null` là **invalidation**: các tab phải refetch list/count,
 không đánh dấu mọi item hiện có đã đọc vì item mới có thể đến đồng thời. Với read một item,
@@ -69,8 +70,9 @@ created có thể đến sau event read; không để readAtUtc=null ghi đè tr
 Khi login/reconnect, lấy list/count từ REST; database là nguồn chính thức cho user offline.
 Event metadata không chứa preview nên không lộ chat khi leave xảy ra sau commit trước publish.
 
-Backend hiện một instance, chưa outbox: process chết sau commit vẫn có thể mất event;
-REST phục hồi được dữ liệu đã lưu. Frontend đã có [panel, badge và đồng bộ nhiều tab](frontend-notifications.md).
+Backend hiện một instance, có [transactional outbox](transactional-outbox.md), không
+exactly-once hoặc hàng đợi offline. REST vẫn phục hồi dữ liệu. Frontend có
+[panel, badge và đồng bộ nhiều tab](frontend-notifications.md).
 
 ## Kiểm tra
 

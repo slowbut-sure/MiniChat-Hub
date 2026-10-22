@@ -59,7 +59,7 @@ và bỏ response muộn. History beforeSequence không thay watermark catch-up.
 
 Không dùng timer polling liên tục. Nếu publish thất bại và không có event tiếp theo hay
 reconnect, client chưa thể phát hiện tin bị thiếu ngay; mở lại phòng để đối soát. Backend
-vẫn giới hạn một instance, chưa outbox/backplane. JWT hết hạn dọn session và mọi retry;
+vẫn giới hạn một instance, có outbox nhưng chưa backplane. JWT hết hạn dọn session và mọi retry;
 phải đăng nhập lại, không refresh token.
 
 ## Chạy và kiểm tra

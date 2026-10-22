@@ -15,15 +15,9 @@ public static partial class Mentions
 
 public sealed record NotificationDto(Guid Id, Guid RoomId, Guid MessageId, string Type,
     DateTime CreatedAtUtc, DateTime? ReadAtUtc, string? Preview);
-public sealed record RecipientNotification(Guid RecipientId, NotificationDto Notification);
 // A null ID is an invalidation: refetch the list/count, never mark new arrivals read blindly.
 public sealed record NotificationReadDto(Guid? NotificationId, DateTime ReadAtUtc);
 public sealed record UnreadCountDto(int Count);
-public interface INotificationEvents
-{
-    Task CreatedAsync(RecipientNotification notification);
-    Task ReadAsync(Guid userId, NotificationReadDto notification);
-}
 public interface INotificationStore
 {
     Task<IReadOnlyList<NotificationDto>> ListAsync(Guid userId, RoomCursor? cursor, int take, CancellationToken ct);
@@ -31,7 +25,7 @@ public interface INotificationStore
     Task<DateTime?> ReadAsync(Guid userId, Guid id, CancellationToken ct);
     Task<DateTime> ReadAllAsync(Guid userId, CancellationToken ct);
 }
-public sealed class NotificationService(INotificationStore store, INotificationEvents events)
+public sealed class NotificationService(INotificationStore store)
 {
     public async Task<CursorPage<NotificationDto>> ListAsync(Guid userId, string? cursor, int limit, CancellationToken ct)
     {
@@ -45,12 +39,10 @@ public sealed class NotificationService(INotificationStore store, INotificationE
     public async Task<UnreadCountDto> CountAsync(Guid userId, CancellationToken ct) => new(await store.UnreadCountAsync(userId, ct));
     public async Task ReadAsync(Guid userId, Guid id, CancellationToken ct)
     {
-        var read = await store.ReadAsync(userId, id, ct) ?? throw new RoomFailure("notification_not_found");
-        await events.ReadAsync(userId, new(id, read));
+        _ = await store.ReadAsync(userId, id, ct) ?? throw new RoomFailure("notification_not_found");
     }
     public async Task ReadAllAsync(Guid userId, CancellationToken ct)
     {
-        var read = await store.ReadAllAsync(userId, ct);
-        await events.ReadAsync(userId, new(null, read));
+        await store.ReadAllAsync(userId, ct);
     }
 }

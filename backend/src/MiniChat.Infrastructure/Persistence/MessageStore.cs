@@ -48,9 +48,9 @@ public sealed class MessageStore(MiniChatDbContext db, RoomService rooms, IRoomS
         var stored = await Project(db.Messages.Where(item => item.SenderId == senderId && item.ClientMessageId == clientMessageId))
             .SingleAsync(ct);
         MessageService.EnsureSamePayload(stored, roomId, content);
-        List<RecipientNotification> notifications = [];
         if (inserted == 1)
         {
+            db.OutboxEvents.Add(OutboxEvent.Create("MessageCreated", roomId, stored, stored.CreatedAtUtc));
             var names = Mentions.Parse(content.Value).Select(name => normalizer.NormalizeName(name)!).ToArray();
             if (names.Length > 0)
             {
@@ -66,13 +66,14 @@ public sealed class MessageStore(MiniChatDbContext db, RoomService rooms, IRoomS
                 {
                     var notification = new Notification(Guid.NewGuid(), member.UserId, roomId, stored.Id, stored.CreatedAtUtc);
                     db.Notifications.Add(notification);
-                    notifications.Add(new(member.UserId, new(notification.Id, roomId, stored.Id, "mention", stored.CreatedAtUtc, null, null)));
+                    db.OutboxEvents.Add(OutboxEvent.Create("NotificationCreated", member.UserId,
+                        new NotificationDto(notification.Id, roomId, stored.Id, "mention", stored.CreatedAtUtc, null, null), stored.CreatedAtUtc));
                 }
-                await db.SaveChangesAsync(ct);
             }
+            await db.SaveChangesAsync(ct);
         }
         await transaction.CommitAsync(ct);
-        return new(stored, inserted == 1) { Notifications = notifications };
+        return new(stored, inserted == 1);
     }
 
     public async Task<MessagePage> ReadAsync(Guid roomId, Guid callerId, MessageQuery request, CancellationToken ct)

@@ -28,17 +28,30 @@ public sealed class NotificationStore(MiniChatDbContext db, TimeProvider clock) 
         db.Notifications.CountAsync(item => item.RecipientId == userId && item.ReadAtUtc == null, ct);
     public async Task<DateTime?> ReadAsync(Guid userId, Guid id, CancellationToken ct)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var now = clock.GetUtcNow().UtcDateTime;
         // Atomic conditional UPDATE preserves the first timestamp under concurrent reads.
         await db.Notifications.Where(item => item.Id == id && item.RecipientId == userId && item.ReadAtUtc == null)
             .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.ReadAtUtc, now), ct);
-        return await db.Notifications.Where(item => item.Id == id && item.RecipientId == userId).Select(item => item.ReadAtUtc).SingleOrDefaultAsync(ct);
+        var read = await db.Notifications.Where(item => item.Id == id && item.RecipientId == userId).Select(item => item.ReadAtUtc).SingleOrDefaultAsync(ct);
+        if (read.HasValue)
+        {
+            db.OutboxEvents.Add(OutboxEvent.Create("NotificationRead", userId, new NotificationReadDto(id, read!.Value), now));
+            await db.SaveChangesAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
+        return read;
     }
     public async Task<DateTime> ReadAllAsync(Guid userId, CancellationToken ct)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var now = clock.GetUtcNow().UtcDateTime;
         await db.Notifications.Where(item => item.RecipientId == userId && item.ReadAtUtc == null)
             .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.ReadAtUtc, now), ct);
+        // Preserve read-all's cross-tab invalidation even when every item is already read.
+        db.OutboxEvents.Add(OutboxEvent.Create("NotificationRead", userId, new NotificationReadDto(null, now), now));
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         return now;
     }
 }

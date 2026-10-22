@@ -1,15 +1,11 @@
 using MiniChat.Application.Authentication;
 using MiniChat.Domain.Messages;
-using MiniChat.Application.Notifications;
 
 namespace MiniChat.Application.Messages;
 
 public sealed record MessageDto(Guid Id, Guid RoomId, AccountDto Sender, string Content,
     DateTime CreatedAtUtc, Guid ClientMessageId, string Sequence);
-public sealed record SendMessageResult(MessageDto Message, bool Created)
-{
-    public IReadOnlyList<RecipientNotification> Notifications { get; init; } = [];
-}
+public sealed record SendMessageResult(MessageDto Message, bool Created);
 public sealed record MessagePage(IReadOnlyList<MessageDto> Items, bool HasMore,
     string? NextBeforeSequence, string? NextAfterSequence, string HighWatermarkSequence);
 public sealed record MessageQuery(long? BeforeSequence, long? AfterSequence, long? ThroughSequence, int Limit);
@@ -25,7 +21,7 @@ public interface IMessageStore
     Task<MessagePage> ReadAsync(Guid roomId, Guid callerId, MessageQuery query, CancellationToken ct);
 }
 
-public sealed class MessageService(IMessageStore store, IMessageEvents events, INotificationEvents notifications)
+public sealed class MessageService(IMessageStore store)
 {
     public async Task<SendMessageResult> SendAsync(Guid roomId, Guid senderId, string content, Guid clientMessageId, CancellationToken ct)
     {
@@ -34,11 +30,7 @@ public sealed class MessageService(IMessageStore store, IMessageEvents events, I
         catch (ArgumentException) { throw new MessageFailure("validation_failed"); }
         // PostgreSQL text cannot store U+0000. Reject it rather than fail with a database error.
         if (clientMessageId == Guid.Empty || validated.Value.Contains('\0')) throw new MessageFailure("validation_failed");
-        var result = await store.SendAsync(roomId, senderId, validated, clientMessageId, ct);
-        // Store returns only after COMMIT. A disconnected HTTP caller must not cancel publication.
-        if (result.Created) await events.PublishCreatedAsync(result.Message);
-        await Task.WhenAll(result.Notifications.Select(notifications.CreatedAsync));
-        return result;
+        return await store.SendAsync(roomId, senderId, validated, clientMessageId, ct);
     }
 
     public Task<MessagePage> ReadAsync(Guid roomId, Guid callerId, MessageQuery query, CancellationToken ct)

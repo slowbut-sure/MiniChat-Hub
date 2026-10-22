@@ -76,7 +76,7 @@ Cleanup/event sau delete không dùng request-aborted token, nên HTTP caller đ
 
 ## Giới hạn nhiều instance
 
-Registry/gate chỉ bao quát connection của **một process**. Chạy nhiều replica khiến leave ở instance A không gỡ được group của user tại B và không đồng bộ subscribe/leave giữa A/B. Sticky session hoặc chỉ thêm backplane không tự giải quyết race phân quyền này. Cần thiết kế điều phối thu hồi xuyên instance và ownership connection trước khi hỗ trợ scale-out; hiện chưa triển khai Redis, broker, outbox hoặc distributed lock.
+Registry/gate chỉ bao quát connection của **một process**. Chạy nhiều replica khiến leave ở instance A không gỡ được group của user tại B và không đồng bộ subscribe/leave giữa A/B. Sticky session, outbox hoặc chỉ thêm backplane không tự giải quyết race phân quyền này. Cần điều phối thu hồi xuyên instance và ownership connection trước khi scale-out; chưa có Redis, broker hoặc distributed lock. Outbox message vẫn phát qua gate để loại các connection đã bị thu hồi.
 
 Restart làm mất registry; client phải kết nối lại, tải membership từ database và catch-up. Không có durable RoomAccessRevoked; process chết sau delete trước cleanup/event có thể làm mất thông báo. Không hỗ trợ sửa membership trực tiếp bằng SQL ngoài use case API.
 

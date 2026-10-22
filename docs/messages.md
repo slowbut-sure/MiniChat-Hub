@@ -20,7 +20,7 @@ Infrastructure mở transaction READ COMMITTED; khóa dòng RoomMember bằng FO
 
 Tạo savepoint, gọi bộ cấp sequence UPDATE ChatRooms counter RETURNING hiện có, rồi INSERT Messages ON CONFLICT (SenderId, ClientMessageId) DO NOTHING. Unique constraint database quyết định bản ghi thắng, không dựa trên pre-check. Row lock counter giữ tới commit nên mỗi phòng có thứ tự commit theo sequence; không dùng MAX+1.
 
-Nếu duplicate, rollback về savepoint để hoàn tác counter và đọc bản ghi thắng ở snapshot READ COMMITTED mới; so sánh payload bằng ordinal và roomId. Membership lock đã lấy trước savepoint vẫn được giữ. Nếu khác payload hoặc bất kỳ bước nào lỗi, transaction rollback. Application phát MessageCreated sau commit cho tin mới; retry không phát lại. Lỗi phát không đổi kết quả lưu.
+Nếu duplicate, rollback về savepoint để hoàn tác counter và đọc bản ghi thắng ở snapshot READ COMMITTED mới; so sánh payload bằng ordinal và roomId. Membership lock đã lấy trước savepoint vẫn được giữ. Nếu khác payload hoặc bất kỳ bước nào lỗi, transaction rollback. Tin mới ghi MessageCreated và NotificationCreated vào outbox cùng transaction; retry không tạo record mới. Worker phát sau commit và có thể phát lại cùng eventId khi retry/crash; lỗi phát không đổi kết quả lưu. Xem [outbox](transactional-outbox.md).
 
 ## Lịch sử và catch-up
 

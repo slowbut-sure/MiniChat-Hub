@@ -31,6 +31,26 @@ vi.mock('@microsoft/signalr', () => ({
 }))
 const session = (): Session => ({ user: { id: 'me', username: 'me' }, accessToken: 'unit-token', expiresAtUtc: new Date(Date.now() + 60_000).toISOString() })
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+
+it('deduplicates durable events across reconnect and ignores unsupported versions', async () => {
+  const owner = session(); startSession(owner)
+  const connection = new ChatConnection(owner)
+  connection.acquire(); connection.room('a'); await settle()
+  const message = vi.fn(), created = vi.fn(), read = vi.fn()
+  connection.onMessage(message); connection.onNotification(created); connection.onNotificationRead(read)
+  const payload = { eventId: 'event-message', version: 1, roomId: 'a', id: 'message-1' }
+  fake.handlers.get('MessageCreated')!(payload)
+  fake.reconnecting(); fake.reconnected(); await settle()
+  fake.handlers.get('MessageCreated')!(payload)
+  fake.handlers.get('MessageCreated')!({ ...payload, eventId: 'future', version: 2 })
+  for (let attempt = 0; attempt < 2; attempt++) {
+    fake.handlers.get('NotificationCreated')!({ eventId: 'created', version: 1, id: 'notification-1' })
+    fake.handlers.get('NotificationRead')!({ eventId: 'read', version: 1, notificationId: 'notification-1' })
+  }
+  expect(message).toHaveBeenCalledTimes(1)
+  expect(created).toHaveBeenCalledTimes(1)
+  expect(read).toHaveBeenCalledTimes(1)
+})
 afterEach(async () => { clearSession(); await settle(); fake.handlers.clear(); fake.state = 'Disconnected'; vi.clearAllMocks(); fake.start.mockReset(); vi.useRealTimers() })
 
 it('does not poison the next login when transport stop rejects during logout', async () => {

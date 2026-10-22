@@ -47,7 +47,7 @@ The server returns the original DTO for the same room/content and rejects a diff
 payload with `409 idempotency_conflict`. A lookup alone cannot protect concurrent
 requests; the database constraint is essential.
 
-A replay creates neither another notification nor another broadcast. The UI merges
+A REST replay creates neither another notification nor another outbox record. The UI merges
 by server message ID and reconciles pending messages through `clientMessageId`,
 whether REST or SignalR arrives first. This is idempotent persistence, **not
 exactly-once network delivery**.
@@ -95,15 +95,14 @@ by timeout, not instantly. Restart clears memory; new connections rebuild presen
 
 PostgreSQL may commit and the process may fail before SignalR sends the event.
 Rollback is no longer possible. Reporting “not saved” would mislead the client.
-The API preserves the saved result and logs safe publication-failure metadata.
+The API preserves the saved result; the worker logs safe publication-failure metadata.
 
-There is no durable outbox. Catch-up recovers after reconnect, reopening a room or
-a later event exposing a gap. If the final broadcast fails with no later activity,
-the client may not notice immediately; no periodic history polling repairs it.
-
-A future outbox would store an event record in the same transaction and publish
-with retries. Consumers would still need deduplication: publication can succeed
-before the worker fails to mark the event delivered.
+A transactional outbox now stores each message/notification event in the same
+transaction and retries publication from a background worker. No database transaction
+is held during network calls. A crash after sending but before acknowledgement can
+repeat the same eventId; consumers still deduplicate. This is not exactly-once.
+SignalR success is not client receipt, especially when the user is offline.
+History and notification catch-up remain necessary. See [outbox details](transactional-outbox.md).
 
 ## What changes are needed for multiple instances?
 

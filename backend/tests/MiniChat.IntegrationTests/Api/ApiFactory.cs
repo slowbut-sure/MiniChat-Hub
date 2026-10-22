@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 namespace MiniChat.IntegrationTests.Api;
 
 public sealed class ApiFactory(string connectionString, string environment = "Production",
-    IDictionary<string, string?>? settings = null) : WebApplicationFactory<Program>
+    IDictionary<string, string?>? settings = null, bool runOutbox = true) : WebApplicationFactory<Program>
 {
     public TestLogProvider Logs { get; } = new();
     public string SigningKeyBase64 { get; } = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
@@ -32,6 +32,9 @@ public sealed class ApiFactory(string connectionString, string environment = "Pr
         });
         builder.ConfigureServices(services =>
         {
+            if (!runOutbox)
+                foreach (var descriptor in services.Where(item => item.ImplementationType == typeof(MiniChat.Api.Realtime.OutboxWorker)).ToArray())
+                    services.Remove(descriptor);
             // These probe endpoints exist only in the test assembly, never in the deployed API.
             services.AddControllers().AddApplicationPart(typeof(FoundationProbeController).Assembly);
             services.AddSingleton<ILoggerProvider>(Logs);

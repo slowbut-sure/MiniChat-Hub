@@ -21,9 +21,9 @@ Hub không có `SendMessage`, `JoinRoom`, `LeaveRoom` hoặc thao tác lưu busi
 | Event | Payload | Đích | Khi phát |
 | --- | --- | --- | --- |
 | `RoomAccessRevoked` | `{roomId}` | Tất cả connection của user rời phòng | Sau delete membership và thử cleanup; có thể lặp khi retry |
-| `MessageCreated` | `MessageDto` | `room:{roomId:D}` | Sau commit message mới |
-| `NotificationCreated` | `NotificationDto`, preview=null | Clients.User(recipientId) | Sau commit notification mention mới |
-| `NotificationRead` | `{notificationId, readAtUtc}`; id null nghĩa refetch list/count sau read-all | Clients.User(recipientId) | Sau commit mark-read; retry có thể phát lại |
+| `MessageCreated` | `MessageDto` + eventId/version | `room:{roomId:D}` | Outbox worker sau commit; có thể phát trùng |
+| `NotificationCreated` | `NotificationDto` + eventId/version, preview=null | Clients.User(recipientId) | Outbox worker sau commit notification mention |
+| `NotificationRead` | `{notificationId, readAtUtc, eventId, version}`; id null nghĩa refetch list/count sau read-all | Clients.User(recipientId) | Outbox worker sau commit mark-read; retry có thể phát lại |
 
 Server tạo room group từ UUID chuẩn lowercase dạng D. Notification dùng Clients.User với user identifier từ JWT sub, gồm các tab/thiết bị của user trên instance. Room group chỉ gồm connection đã gọi SubscribeRoom thành công. Người gửi chỉ nhận MessageCreated qua Hub nếu đã subscribe; REST luôn trả MessageDto khi lưu thành công. Gửi retry không phát thêm event; retry mark-read có thể phát lại NotificationRead để các tab đối soát.
 
@@ -41,9 +41,9 @@ sequenceDiagram
     H->>D: Check current membership
     H-->>C: Subscription acknowledged
     C->>R: POST message(content, clientMessageId)
-    R->>D: Lock room, validate, save message + mentions
+    R->>D: Lock room, validate, save message + mentions + outbox
     D-->>R: Commit
-    R->>H: Publish MessageCreated DTO
+    H->>D: Worker claims committed event; closes transaction
     H-->>C: MessageCreated
     R-->>C: MessageDto (REST)
 ```
@@ -87,9 +87,9 @@ NotificationRead có thể tới trước NotificationCreated hoặc REST respon
 
 Unsubscribe chỉ tác động connection gọi; membership và notification không thay đổi. Leave qua REST xóa membership rồi gỡ mọi connection của user khỏi group phòng trên instance, theo gate/cleanup trong [kiến trúc](architecture.md). Client ngừng render event của phòng đã rời ngay khi leave thành công; dữ liệu đã tải trước đó không thể thu hồi khỏi thiết bị.
 
-Một backend instance giữ connection registry và group trong memory; restart mất trạng thái này. Không lưu Connection entity. Không hỗ trợ multi-instance/backplane, event replay, global event ordering, durable delivery hoặc exactly-once delivery. Transaction commit và broadcast là hai bước riêng: process có thể chết ở giữa, sự kiện có thể bị bỏ lỡ hoặc đến khác thứ tự sequence do các publisher chạy đồng thời. Message/notification tồn tại trong PostgreSQL để REST phục hồi. Khóa database bảo đảm sequence, không bảo đảm thứ tự mạng.
+Một backend instance giữ connection registry/group trong memory; restart mất trạng thái này. Outbox giữ ý định phát và retry sau lỗi/crash, không phải hàng đợi offline hoặc exactly-once delivery. Event có thể trùng/đảo thứ tự khi retry; SignalR send không xác nhận client đã nhận. Message/notification vẫn phục hồi qua REST. Không hỗ trợ multi-instance/backplane hoặc global event ordering.
 
-Không mở rộng sang Redis, broker hoặc outbox ở bản đầu. Các kiểm thử triển khai phải mô phỏng mất event, event trùng/đảo thứ tự, disconnect trong catch-up, token hết hạn và leave từ tab khác.
+MessageCreated, NotificationCreated và NotificationRead thêm `eventId` (UUID ổn định qua retry) và `version: 1` bên cạnh các field DTO hiện có. REST DTO không thay đổi. Frontend giữ tối đa 2.048 eventId/session và vẫn merge entity ID khi event cũ được phát lại. Không thêm Redis/broker; xem [outbox](transactional-outbox.md) về lease, retry, retention và giới hạn.
 
 ## Typing
 

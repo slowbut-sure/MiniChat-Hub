@@ -6,6 +6,7 @@ import type { Message, Session, Notification, NotificationRead } from './types'
 
 export type ConnectionStatus = 'Connecting' | 'Connected' | 'Reconnecting' | 'Disconnected'
 interface HubResult { success: boolean; error: { code: string } | null }
+type DurableEvent<T> = T & { eventId?: string; version?: number }
 // A replacement session must wait until the previous transport has stopped.
 let stopped: Promise<void> = Promise.resolve()
 
@@ -30,6 +31,7 @@ export class ChatConnection {
   private desired: string | null = null
   private subscribed: string | null = null
   private blocked = new Set<string>()
+  private seenEvents = new Set<string>()
   private queue: Promise<void> = Promise.resolve()
   private unsubscribeSession?: () => void
 
@@ -45,20 +47,28 @@ export class ChatConnection {
       .withAutomaticReconnect([0, 2000, 10000, 30000])
       .build()
     // Register exactly once, before any start; callbacks never log payloads or URLs.
-    this.connection.on('MessageCreated', (message: Message) => {
-      if (this.valid() && message.roomId === this.desired && !this.blocked.has(message.roomId)) this.messages.forEach(listener => listener(message))
+    this.connection.on('MessageCreated', (message: DurableEvent<Message>) => {
+      if (this.valid() && message.roomId === this.desired && !this.blocked.has(message.roomId) && this.acceptEvent(message)) this.messages.forEach(listener => listener(message))
     })
     this.connection.on('RoomAccessRevoked', ({ roomId }: { roomId: string }) => this.revoke(roomId))
-    this.connection.on('NotificationCreated', (value: Notification) => { if (this.valid()) this.notifications.forEach(listener => listener(value)) })
+    this.connection.on('NotificationCreated', (value: DurableEvent<Notification>) => { if (this.valid() && this.acceptEvent(value)) this.notifications.forEach(listener => listener(value)) })
     this.connection.on('RoomPresenceSnapshot', (value: PresenceSnapshot) => { if (this.valid() && value.roomId === this.desired && !this.blocked.has(value.roomId)) this.presenceSnapshots.forEach(listener => listener(value)) })
     this.connection.on('RoomPresenceChanged', (value: PresenceChanged) => { if (this.valid() && value.roomId === this.desired && !this.blocked.has(value.roomId)) this.presenceChanges.forEach(listener => listener(value)) })
     this.connection.on('UserTypingChanged', (value: TypingEvent) => { if (this.valid() && value.roomId === this.desired && !this.blocked.has(value.roomId)) this.typing.forEach(listener => listener(value)) })
-    this.connection.on('NotificationRead', (value: NotificationRead) => { if (this.valid()) this.reads.forEach(listener => listener(value)) })
+    this.connection.on('NotificationRead', (value: DurableEvent<NotificationRead>) => { if (this.valid() && this.acceptEvent(value)) this.reads.forEach(listener => listener(value)) })
     this.connection.onreconnecting(() => { if (this.valid()) { this.epoch++; this.roomReady?.(false); this.subscribed = null; this.setStatus('Reconnecting') } })
     this.connection.onreconnected(() => { if (this.valid()) { this.subscribed = null; this.setStatus('Connected'); this.sync() } })
     this.connection.onclose(() => { this.epoch++; this.roomReady?.(false); this.subscribed = null; if (!this.disposed && !this.starting) this.setStatus('Disconnected') })
   }
   private valid() { return !this.disposed && currentSession() === this.owner }
+  private acceptEvent(value: { eventId?: string; version?: number }) {
+    // Legacy DTOs still merge by entity ID during a rolling client upgrade.
+    if (value.version === undefined && value.eventId === undefined) return true
+    if (value.version !== 1 || !value.eventId || this.seenEvents.has(value.eventId)) return false
+    this.seenEvents.add(value.eventId)
+    if (this.seenEvents.size > 2048) this.seenEvents.delete(this.seenEvents.values().next().value!)
+    return true
+  }
   private setStatus(value: ConnectionStatus) { this.status = value; this.listeners.forEach(listener => listener()) }
   getSnapshot = () => this.status
   listen = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
@@ -152,6 +162,7 @@ export class ChatConnection {
     this.unsubscribeSession?.()
     this.desired = null; this.subscribed = null
     this.messages.clear(); this.revocations.clear(); this.blocked.clear()
+    this.seenEvents.clear()
     this.notifications.clear(); this.reads.clear(); this.typing.clear(); this.presenceSnapshots.clear(); this.presenceChanges.clear()
     this.setStatus('Disconnected')
     this.connection.off('MessageCreated'); this.connection.off('RoomAccessRevoked')

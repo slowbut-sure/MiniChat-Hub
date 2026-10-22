@@ -54,7 +54,7 @@ Rate limiting/registry nằm trong memory, reset khi restart và chỉ đúng ch
 
 Gate chung và fan-out presence vẫn có thể gây nghẽn ở quy mô lớn; giới hạn bộ nhớ không phải benchmark tải. Index được kiểm tra trên PostgreSQL nhưng chưa có benchmark production/EXPLAIN ANALYZE với dữ liệu lớn. Migration tạo index thường, có thể khóa ghi trong lúc tạo: production phải lên lịch áp dụng riêng, ứng dụng không tự migrate khi startup.
 
-Nếu stop transport lỗi, client đã xóa state/handler nhưng không thể khẳng định socket phía server đóng ngay; server dọn khi nhận disconnect/timeout/expiry. Mất mạng không làm presence offline tức thời. Event sau commit vẫn best-effort, chưa outbox; database/catch-up là cơ chế phục hồi.
+Nếu stop transport lỗi, client đã xóa state/handler nhưng không thể khẳng định socket phía server đóng ngay; server dọn khi nhận disconnect/timeout/expiry. Mất mạng không làm presence offline tức thời. Message/notification nay có [transactional outbox](transactional-outbox.md) retry publication; SignalR không ack client receipt, nên database/catch-up vẫn là cơ chế phục hồi.
 
 Filter code áp dụng cho ứng dụng; reverse proxy, hosting ngoài ứng dụng và APM phải tự cấu hình bỏ/redact query `access_token`. Quản trị viên không nên thêm provider/filter chi tiết ghi request URL/body hoặc bật sensitive-data logging. Trace E2E chỉ dùng credentials/data test sinh riêng, không dùng tài khoản thật.
 

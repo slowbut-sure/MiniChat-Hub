@@ -57,6 +57,6 @@ Access token hết hạn thì đăng nhập lại. Không có cơ chế thu hồ
 
 ## Giới hạn triển khai
 
-Bản đầu chỉ một backend instance. PostgreSQL là nguồn dữ liệu chuẩn; SignalR là kênh thông báo nhanh, không bảo đảm giao sự kiện. Không có outbox, retry worker hay lịch sử event. Tin/notification đã commit vẫn tồn tại khi process chết trước lúc broadcast; client phục hồi qua REST khi reconnect, mở lại màn hình hoặc đối soát định kỳ. Không cam kết độ trễ real-time khi mất kết nối.
+Bản hiện tại chỉ một backend instance. PostgreSQL là nguồn dữ liệu chuẩn; [transactional outbox](transactional-outbox.md) lưu ý định phát message/notification cùng transaction và retry bằng worker. SignalR không bảo đảm user đã nhận, không là hàng đợi offline hoặc exactly-once. Client vẫn cần REST catch-up sau reconnect/mở lại phòng; không cam kết độ trễ real-time khi mất kết nối. Presence/typing không lưu outbox.
 
 Chi tiết: [kiến trúc](architecture.md), [quyền](permissions.md), [REST](api-contracts.md), [SignalR](realtime-contracts.md).

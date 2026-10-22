@@ -64,7 +64,7 @@ Không lưu entity Connection trong database. Connection/group/subscription ch�
 
 Triển khai hiện tại theo [messages](messages.md): READ COMMITTED, khóa RoomMember FOR SHARE để phối hợp send/leave, kiểm tra quyền, tạo savepoint, UPDATE counter RETURNING, INSERT ON CONFLICT dựa trên unique constraint. Duplicate rollback về savepoint để hoàn tác counter, đọc bản ghi thắng và so sánh payload. Không có bước pre-check thay cho constraint. Counter row lock giữ đến commit bảo đảm thứ tự sequence theo commit trong phòng.
 
-Sau commit, Application gọi IMessageEvents nếu message mới; Api adapter dùng IHubContext và xử lý lỗi publish an toàn, không đổi kết quả lưu REST. Notification/mention chưa triển khai.
+MessageStore ghi message, mention notifications và outbox cùng transaction. Sau commit, Api OutboxWorker đọc record đến hạn và gọi IOutboxPublisher, không có publisher trực tiếp từ use case. Xem [outbox](transactional-outbox.md).
 
 ```mermaid
 sequenceDiagram
@@ -76,10 +76,11 @@ sequenceDiagram
     C->>A: POST message + clientMessageId
     A->>U: SendMessage(caller, request)
     U->>D: BEGIN; lock membership; check permission
-    U->>D: savepoint; increment counter; INSERT ON CONFLICT
+    U->>D: savepoint; counter; message + notifications + outbox
     D-->>U: COMMIT
-    U->>P: Publish DTOs after commit
-    P-->>C: MessageCreated (new message only)
+    P->>D: Worker claims event; commit before network
+    P-->>C: MessageCreated (eventId/version; may repeat)
+    P->>D: Ack or retry/backoff
     U-->>A: MessageDto
     A-->>C: 201 (or 200 for retry)
 ```
@@ -103,7 +104,7 @@ Nếu không thể gỡ subscription sau leave, ngắt các connection liên qua
 
 ## Giới hạn một instance và kiểm thử cần có
 
-Restart mất group/registry; client phải subscribe và đồng bộ lại. Chạy thêm replica sẽ làm registry/gate và broadcast không còn bao quát tất cả connection; cấu hình nhiều replica không được hỗ trợ, kể cả sticky session. Database vẫn bảo vệ sequence/idempotency nhưng không giải quyết phân phối event giữa instance. Không có Redis/backplane/broker/outbox ở bản đầu.
+Restart mất group/registry; client phải subscribe và đồng bộ lại. Chạy thêm replica sẽ làm registry/gate và broadcast không còn bao quát tất cả connection; cấu hình nhiều replica không được hỗ trợ, kể cả sticky session. Database và outbox không giải quyết fan-out/thu hồi quyền giữa instance. Không có Redis/backplane/broker.
 
 Ghi tin trong cùng phòng bị tuần tự hóa tại khóa row: phù hợp portfolio, có thể thành điểm nghẽn cho phòng rất đông. Notification delivery không bền vững qua SignalR; REST là đường phục hồi. Không cam kết tổng thứ tự event, delivery đúng một lần, presence hay uptime liên tục. Chưa có chính sách retention; dữ liệu tăng theo sử dụng.
 
