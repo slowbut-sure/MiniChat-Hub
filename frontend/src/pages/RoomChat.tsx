@@ -1,6 +1,6 @@
 import { RoomPresence, type PresenceUser } from '../lib/presence'
 import { RoomTyping } from '../lib/typing'
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { api, errorText, isAborted } from '../lib/api'
 import { mergeMessages } from '../lib/messages'
@@ -8,19 +8,23 @@ import { useSession } from '../lib/session'
 import type { Message, MessagePage } from '../lib/types'
 import { useRealtime } from '../lib/realtimeContext'
 import { MessageSync } from '../lib/messageSync'
+import { Avatar, Button, Skeleton } from '../components/ui'
+import { Icon } from '../components/Icon'
+import { MessageText } from '../components/MessageText'
 
 interface PendingMessage { clientMessageId: string; content: string; status: 'sending' | 'failed'; error?: string }
 interface ScrollPosition { bottom: boolean; key?: string; offset: number }
 
 // Keying the inner component also protects callers that change roomId without remounting.
-export default function RoomChat({ roomId, targetId = null, targetVisit = '' }: { roomId: string; targetId?: string | null; targetVisit?: string }) {
-  return <Conversation key={roomId} roomId={roomId} targetId={targetId} targetVisit={targetVisit} />
+export default function RoomChat({ roomId, targetId = null, targetVisit = '', onPresence }: { roomId: string; targetId?: string | null; targetVisit?: string; onPresence?: (users: PresenceUser[] | null) => void }) {
+  return <Conversation key={roomId} roomId={roomId} targetId={targetId} targetVisit={targetVisit} onPresence={onPresence} />
 }
-function Conversation({ roomId, targetId, targetVisit }: { roomId: string; targetId: string | null; targetVisit: string }) {
+function Conversation({ roomId, targetId, targetVisit, onPresence }: { roomId: string; targetId: string | null; targetVisit: string; onPresence?: (users: PresenceUser[] | null) => void }) {
   const { session } = useSession()
   const [messages, setMessages] = useState<Message[]>([])
   const [pending, setPending] = useState<PendingMessage[]>([])
   const [online, setOnline] = useState<PresenceUser[] | null>(null)
+  const reportPresence = useEffectEvent((users: PresenceUser[] | null) => { setOnline(users); onPresence?.(users) })
   const [typingNames, setTypingNames] = useState<string[]>([])
   const typing = useRef<RoomTyping | null>(null)
   const [draft, setDraft] = useState('')
@@ -124,7 +128,7 @@ function Conversation({ roomId, targetId, targetVisit }: { roomId: string; targe
       state: (busy, failure) => { setSyncBusy(busy); setSyncError(failure); if (failure) setLoading(false) },
     })
     synchronizer.current = sync
-    const presence = new RoomPresence(roomId, setOnline)
+    const presence = new RoomPresence(roomId, users => reportPresence(users))
     const offSnapshot = realtime?.onPresenceSnapshot(presence.snapshot)
     const offPresence = realtime?.onPresenceChanged(presence.event)
     const indicator = new RoomTyping(roomId, session?.user.id ?? '', value => realtime?.setTyping(roomId, value) ?? Promise.resolve(), setTypingNames)
@@ -192,7 +196,7 @@ function Conversation({ roomId, targetId, targetVisit }: { roomId: string; targe
   const confirmedKeys = new Set(messages.map(message => `${message.sender.id}:${message.clientMessageId}`))
   // Pending rows are local attempts, never fabricated server messages.
   return <section className="chat-panel" aria-label="Trò chuyện">
-    <p aria-label="Presence trong phòng" className="muted">{online === null ? "Chưa xác định trạng thái online trong phòng." : `Đang ở trong phòng (${online.length}): ${online.map(user => user.username).join(", ")}`}</p>
+    <p aria-label="Presence trong phòng" className="presence-summary">{online === null ? "Chưa xác định trạng thái online trong phòng." : `Đang ở trong phòng (${online.length}): ${online.map(user => user.username).join(", ")}`}</p>
     <div className="history-controls">
       {locating && <p role="status">Đang tìm tin nhắn được nhắc…</p>}
       {targetError && <p role="alert" className="error">{targetError} <button onClick={() => setTargetRetry(value => value + 1)}>Tìm lại tin nhắn</button></p>}
@@ -202,24 +206,32 @@ function Conversation({ roomId, targetId, targetVisit }: { roomId: string; targe
       {error && <p role="alert" className="error">{error} {loaded && <button disabled={loading} onClick={() => void loadHistory()}>Thử lại lịch sử</button>}</p>}
     </div>
     <div className="message-list" ref={scroll} role="region" aria-label="Lịch sử tin nhắn" tabIndex={0} onScroll={() => { if (nearBottom()) setUnseen(false) }}>
-      {loaded && !messages.length && !pending.length && <p className="muted">Chưa có tin nhắn. Bắt đầu cuộc trò chuyện.</p>}
-      <ol>{messages.map(message => <li key={message.id} data-message-key={message.id} tabIndex={-1} className={`message${targetId === message.id ? ' message-target' : ''}`}>
-        <header><strong>{message.sender.username}</strong> <time dateTime={message.createdAtUtc}>{new Date(message.createdAtUtc).toLocaleString('vi-VN')}</time></header>
-        <p className="message-content">{message.content}</p><small>Đã lưu</small>
-      </li>)}</ol>
+      {loaded && !messages.length && !pending.length && <div className="chat-empty"><span className="welcome-icon"><Icon name="chat" size={30} /></span><h2>Một lời chào, một khởi đầu mới.</h2><p className="muted">Chưa có tin nhắn. Bắt đầu cuộc trò chuyện.</p></div>}
+      {loading && !loaded && <Skeleton label="Đang tải lịch sử tin nhắn…" />}
+      <ol>{messages.map((message, index) => {
+        const previous = messages[index - 1]
+        const date = new Date(message.createdAtUtc)
+        const sameDay = previous && new Date(previous.createdAtUtc).toDateString() === date.toDateString()
+        const grouped = sameDay && previous.sender.id === message.sender.id && date.getTime() - new Date(previous.createdAtUtc).getTime() < 300_000
+        return <Fragment key={message.id}>{!sameDay && <li className="date-separator"><span>{date.toLocaleDateString('vi-VN', { day: 'numeric', month: 'long', year: 'numeric' })}</span></li>}
+          <li data-message-key={message.id} tabIndex={-1} className={`message${targetId === message.id ? ' message-target' : ''}${message.sender.id === session?.user.id ? ' message-own' : ''}${grouped ? ' message-grouped' : ''}`}>
+            <div className="message-avatar"><Avatar name={message.sender.username} /></div><div className="message-body"><header className={grouped ? 'sr-only' : ''}><strong>{message.sender.username}</strong>{message.sender.id === session?.user.id && <span className="you-label">bạn</span>}<time title={date.toLocaleString('vi-VN')} dateTime={message.createdAtUtc}>{date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</time></header>
+            <p className="message-content"><MessageText content={message.content} /></p><small className="message-saved"><Icon name="check" size={12} />Đã lưu</small></div>
+          </li></Fragment>
+      })}</ol>
       <ol aria-label="Tin đang gửi hoặc thất bại">{pending.filter(item => !confirmedKeys.has(`${session?.user.id}:${item.clientMessageId}`)).map(item => <li key={item.clientMessageId} data-message-key={item.clientMessageId} className="message pending-message">
-        <strong>Bạn</strong><p className="message-content">{item.content}</p>
-        {item.status === 'sending' ? <small role="status">Đang gửi…</small> : <><p role="alert">Gửi chưa được xác nhận. {item.error}</p><button onClick={() => void send(item)}>Thử gửi lại</button></>}
+        <div className="message-avatar"><Avatar name={session?.user.username ?? "Bạn"} /></div><div className="message-body"><strong>Bạn</strong><p className="message-content"><MessageText content={item.content} /></p>
+        {item.status === 'sending' ? <small role="status">Đang gửi…</small> : <><p role="alert">Gửi chưa được xác nhận. {item.error}</p><button onClick={() => void send(item)}>Thử gửi lại</button></>}</div>
       </li>)}</ol>
     </div>
     {unseen && <button className="new-messages" onClick={() => { if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight; setUnseen(false) }}>Có tin mới · Xuống cuối</button>}
     <p role="status" className="muted typing-indicator">{typingNames.length ? `${typingNames.join(", ")} đang gõ…` : ""}</p>
     <form onSubmit={submit} className="composer">
       <label htmlFor={`compose-${roomId}`}>Tin nhắn</label>
-      <textarea id={`compose-${roomId}`} value={draft} maxLength={2000} rows={3} disabled={!loaded} onChange={event => { draftValue.current = event.target.value; setDraft(event.target.value); typing.current?.edit(event.target.value) }} onKeyDown={keyDown} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} aria-describedby={`compose-help-${roomId}`} />
-      <small id={`compose-help-${roomId}`}>Enter để gửi · Shift+Enter để xuống dòng · {draft.length}/2.000</small>
+      <textarea id={`compose-${roomId}`} value={draft} maxLength={2000} rows={2} placeholder="Viết một tin nhắn…" disabled={!loaded} onChange={event => { draftValue.current = event.target.value; setDraft(event.target.value); typing.current?.edit(event.target.value) }} onKeyDown={keyDown} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} aria-describedby={`compose-help-${roomId}`} />
+      <div className="composer-footer"><small id={`compose-help-${roomId}`}>Enter để gửi · Shift+Enter để xuống dòng · {draft.length}/2.000</small>
       {inputError && <p role="alert" className="error">{inputError}</p>}
-      <button type="submit" className="primary" disabled={!loaded || !draft.trim()}>Gửi tin</button>
+      <Button type="submit" variant="primary" disabled={!loaded || !draft.trim()}><Icon name="send" size={17} />Gửi tin</Button></div>
     </form>
   </section>
 }

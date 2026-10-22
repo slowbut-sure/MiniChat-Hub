@@ -18,7 +18,7 @@ test('two users register, join, mention, catch up after reconnect and lose room 
       await page.getByLabel('Tên đăng nhập').fill(users[index])
       await page.getByLabel('Mật khẩu', { exact: true }).fill(password)
       await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
-      await expect(page.getByLabel('Trạng thái kết nối')).toHaveText('Connected')
+      await expect(page.getByLabel('Trạng thái kết nối')).toHaveText('Đã kết nối')
     }
     const [a, b] = pages
     const roomName = `Journey ${suffix}`
@@ -39,7 +39,7 @@ test('two users register, join, mention, catch up after reconnect and lose room 
     await expect(b.locator('.message-content')).toHaveText([mention])
     await expect(b.getByLabel('Số thông báo chưa đọc')).toHaveText('1')
     await contexts[1].setOffline(true)
-    await expect(b.getByLabel('Trạng thái kết nối')).not.toHaveText('Connected', { timeout: 45_000 })
+    await expect(b.getByLabel('Trạng thái kết nối')).not.toHaveText('Đã kết nối', { timeout: 45_000 })
     // Send through A's composer; 52 missed messages require multiple afterSequence pages.
     for (let index = 0; index < 52; index++) {
       await a.getByLabel('Tin nhắn', { exact: true }).fill(`Missed ${index}`)
@@ -48,7 +48,7 @@ test('two users register, join, mention, catch up after reconnect and lose room 
     }
     await contexts[1].setOffline(false)
     if (await b.getByRole('button', { name: 'Kết nối lại', exact: true }).isVisible()) await b.getByRole('button', { name: 'Kết nối lại', exact: true }).click()
-    await expect(b.getByLabel('Trạng thái kết nối')).toHaveText('Connected', { timeout: 45_000 })
+    await expect(b.getByLabel('Trạng thái kết nối')).toHaveText('Đã kết nối', { timeout: 45_000 })
     await expect(b.locator('.message-content')).toHaveText([mention, ...Array.from({ length: 52 }, (_, i) => `Missed ${i}`)], { timeout: 15_000 })
     expect(reloads).toBe(0)
     await b.getByRole('button', { name: 'Rời phòng', exact: true }).click()

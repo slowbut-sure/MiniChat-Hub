@@ -19,12 +19,15 @@ are in English; detailed implementation notes are mostly in Vietnamese.
   and synchronize read state across tabs.
 - See room-scoped presence and typing indicators, including users with multiple tabs.
 - Persist message/notification events in a transactional outbox and retry publication.
-- Use a responsive interface with loading/error states and visible connection status.
+- Use a dark blue/purple interface with mobile drawers, a collapsible member panel,
+  grouped messages, loading/error states and visible connection status.
 
 ![Two members chatting in a real room](docs/images/chat-desktop.png)
 
 Screenshots use dedicated demo accounts against the real Docker backend and PostgreSQL.
 They are not mockups. See the [3–5 minute demo](docs/demo-script.md).
+The [interface notes](docs/ui-design.md) describe components, contrast checks,
+responsive behavior and how to reproduce the browser verification.
 
 ## Tech stack
 

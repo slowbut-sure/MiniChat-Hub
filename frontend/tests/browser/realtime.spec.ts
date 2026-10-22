@@ -18,7 +18,7 @@ test('two authenticated contexts receive messages once, switch groups and revoke
       await page.getByLabel('Tên đăng nhập').fill(users[index])
       await page.getByLabel('Mật khẩu', { exact: true }).fill(password)
       await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
-      await expect(page.getByLabel('Trạng thái kết nối')).toHaveText('Connected')
+      await expect(page.getByLabel('Trạng thái kết nối')).toHaveText('Đã kết nối')
     }
     const [owner, member] = pages
     await owner.getByRole('link', { name: 'Tạo phòng mới', exact: true }).first().click()
@@ -27,6 +27,7 @@ test('two authenticated contexts receive messages once, switch groups and revoke
     await owner.getByRole('button', { name: 'Tạo phòng', exact: true }).click()
     await expect(owner.getByLabel('Tin nhắn', { exact: true })).toBeEnabled()
     const roomUrl = owner.url()
+    await owner.getByRole('button', { name: 'Mời thành viên', exact: true }).click()
     await owner.getByLabel('Thêm bằng tên đăng nhập').fill(users[1])
     await owner.getByRole('button', { name: 'Thêm thành viên', exact: true }).click()
     await expect(owner.getByText('Đã thêm thành viên.')).toBeVisible()
@@ -62,7 +63,7 @@ test('two authenticated contexts receive messages once, switch groups and revoke
     const auth = await login.json() as { accessToken: string }
     const roomId = roomUrl.split('/').at(-1)
     await contexts[0].setOffline(true)
-    await expect(owner.getByLabel('Trạng thái kết nối')).not.toHaveText('Connected', { timeout: 45_000 })
+    await expect(owner.getByLabel('Trạng thái kết nối')).not.toHaveText('Đã kết nối', { timeout: 45_000 })
     for (let index = 0; index < 55; index++) {
       const response = await request.post(`/api/rooms/${roomId}/messages`, {
         headers: { Authorization: `Bearer ${auth.accessToken}` },
@@ -73,7 +74,7 @@ test('two authenticated contexts receive messages once, switch groups and revoke
     await contexts[0].setOffline(false)
     // Automatic retries may have exhausted while offline: manual retry uses the same manager.
     if (await owner.getByRole('button', { name: 'Kết nối lại', exact: true }).isVisible()) await owner.getByRole('button', { name: 'Kết nối lại', exact: true }).click()
-    await expect(owner.getByLabel('Trạng thái kết nối')).toHaveText('Connected', { timeout: 45_000 })
+    await expect(owner.getByLabel('Trạng thái kết nối')).toHaveText('Đã kết nối', { timeout: 45_000 })
     await expect(owner.locator('.message-content')).toHaveCount(58, { timeout: 15_000 })
     expect(sockets[0]).toBeGreaterThan(1)
     expect((await request.delete(`/api/rooms/${roomId}/membership`, { headers: { Authorization: `Bearer ${auth.accessToken}` } })).status()).toBe(204)

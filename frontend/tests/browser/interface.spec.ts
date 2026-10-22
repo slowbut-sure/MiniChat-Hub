@@ -1,0 +1,117 @@
+import { test, expect } from '@playwright/test'
+import { captureFailure } from './support'
+
+test('responsive room UI preserves focus, long text, retry and one transport', async ({ browser, request }, testInfo) => {
+  test.setTimeout(90_000)
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+  const page = await context.newPage()
+  const username = `designer_${crypto.randomUUID().slice(0, 8)}`
+  const password = `Az9_${crypto.randomUUID()}`
+  let sockets = 0
+  page.on('websocket', socket => { if (socket.url().includes('/hubs/chat')) sockets++ })
+  async function screenshot(name: string) {
+    if (testInfo.config.metadata.captureUiScreenshots) await page.screenshot({ path: `${testInfo.project.testDir}/../../../docs/images/${name}.png`, fullPage: true })
+  }
+  async function fitsViewport() {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true)
+    await expect(page.getByRole('button', { name: 'Gửi tin', exact: true })).toBeInViewport()
+  }
+  try {
+    expect((await request.post('/api/auth/register', { data: { username, password } })).status()).toBe(201)
+    await page.goto('/login')
+    await screenshot('auth-desktop')
+    await page.getByLabel('Tên đăng nhập').fill(username)
+    await page.getByLabel('Mật khẩu', { exact: true }).fill(password)
+    await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
+    await expect(page.getByLabel('Trạng thái kết nối')).toHaveText('Đã kết nối')
+    await expect(page.getByText('Bạn chưa tham gia phòng nào.')).toBeVisible()
+    await screenshot('welcome-desktop')
+    await page.getByRole('link', { name: 'Tạo phòng mới', exact: true }).first().click()
+    const dialog = page.getByRole('dialog', { name: 'Tạo phòng' })
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Shift+Tab')
+    expect(await page.evaluate(() => !!document.activeElement?.closest('dialog'))).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await page.getByRole('link', { name: 'Tạo phòng mới', exact: true }).first().click()
+    await page.getByLabel('Tên phòng').fill('Góc chia sẻ ý tưởng')
+    await page.getByLabel('Mô tả').fill('Cùng học, cùng xây dựng những điều thú vị mỗi ngày.')
+    await page.getByLabel('Quyền truy cập').selectOption('private')
+    await screenshot('create-room-desktop')
+    await page.getByRole('button', { name: 'Tạo phòng', exact: true }).click()
+    await expect(page.getByLabel('Tin nhắn', { exact: true })).toBeEnabled()
+    await expect(page.getByText('Chưa có tin nhắn. Bắt đầu cuộc trò chuyện.')).toBeVisible()
+    await screenshot('empty-room-desktop')
+    for (const content of ['Chào mọi người! Đây là không gian chia sẻ những ý tưởng mới.', 'Một giao diện gọn gàng giúp chúng ta tập trung hơn.\nEnter để gửi, Shift+Enter để xuống dòng.', `@${username} cùng xem bản thiết kế hôm nay nhé!`]) {
+      await page.getByLabel('Tin nhắn', { exact: true }).fill(content)
+      await page.getByRole('button', { name: 'Gửi tin', exact: true }).click()
+      await expect(page.locator('.message-content').filter({ hasText: content })).toHaveCount(1)
+    }
+    await expect(page.getByText('Đã lưu', { exact: true })).toHaveCount(3)
+    await fitsViewport()
+    await screenshot('chat-desktop')
+    await page.getByRole('button', { name: 'Mời thành viên', exact: true }).click()
+    await screenshot('invite-desktop')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('button', { name: 'Mời thành viên', exact: true })).toBeFocused()
+    // A second real member creates the notification through the message API.
+    const peer = `teammate_${crypto.randomUUID().slice(0, 8)}`
+    expect((await request.post('/api/auth/register', { data: { username: peer, password } })).status()).toBe(201)
+    await page.getByRole('button', { name: 'Mời thành viên', exact: true }).click()
+    await page.getByLabel('Thêm bằng tên đăng nhập').fill(peer)
+    await page.getByRole('button', { name: 'Thêm thành viên', exact: true }).click()
+    await expect(page.getByText('Đã thêm thành viên.')).toBeVisible()
+    const login = await request.post('/api/auth/login', { data: { username: peer, password } })
+    expect(login.ok()).toBe(true)
+    const auth = await login.json() as { accessToken: string }
+    const roomId = page.url().split('/').at(-1)
+    expect((await request.post(`/api/rooms/${roomId}/messages`, { headers: { Authorization: `Bearer ${auth.accessToken}` }, data: { content: `@${username} mình đã xem rồi, cùng thử trên mobile nhé!`, clientMessageId: crypto.randomUUID() } })).status()).toBe(201)
+    await expect(page.getByText('Đã lưu', { exact: true })).toHaveCount(4)
+    await expect(page.getByLabel('Số thông báo chưa đọc')).toHaveText('1')
+    await screenshot('chat-desktop')
+    await page.getByRole('button', { name: 'Thông báo', exact: true }).click()
+    await expect(page.getByLabel('Danh sách thông báo')).toContainText('mình đã xem rồi')
+    await screenshot('notifications-desktop')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('button', { name: 'Thông báo', exact: true })).toBeFocused()
+    await page.getByRole('button', { name: 'Thu gọn thành viên' }).click()
+    await page.getByRole('button', { name: 'Xem thành viên' }).click()
+    expect(sockets).toBe(1)
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await fitsViewport()
+    await screenshot('chat-mobile')
+    await page.getByRole('button', { name: 'Mở danh sách phòng' }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await screenshot('rooms-mobile')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('button', { name: 'Mở danh sách phòng' })).toBeFocused()
+    await page.getByRole('button', { name: 'Xem thành viên' }).click()
+    await expect(page.getByRole('dialog')).toContainText(username)
+    await screenshot('members-mobile')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('button', { name: 'Xem thành viên' })).toBeFocused()
+    const longText = `https://example.com/${'long-path'.repeat(160)}\n<script>alert('literal text')</script>`
+    await page.getByLabel('Tin nhắn', { exact: true }).fill(longText)
+    await page.getByRole('button', { name: 'Gửi tin', exact: true }).click()
+    await expect(page.getByText('Đã lưu', { exact: true })).toHaveCount(5)
+    await fitsViewport()
+    expect(await page.locator('.message-list').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await page.setViewportSize({ width: 320, height: 568 })
+    await fitsViewport()
+    await page.setViewportSize({ width: 390, height: 500 })
+    await fitsViewport() // Reduced viewport approximates space available with a keyboard.
+    await page.route('**/api/rooms/*/messages', route => route.request().method() === 'POST' ? route.abort('failed') : route.continue())
+    await page.getByLabel('Tin nhắn', { exact: true }).fill('Tin nhắn giữ lại khi mạng lỗi.')
+    await page.getByRole('button', { name: 'Gửi tin', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Thử gửi lại' })).toBeVisible()
+    await expect(page).toHaveURL(/\/chat\/rooms\//)
+    await page.unroute('**/api/rooms/*/messages')
+    await page.getByRole('button', { name: 'Thử gửi lại' }).click()
+    await expect(page.getByText('Đã lưu', { exact: true })).toHaveCount(6)
+    await expect(page.locator('.message-content').filter({ hasText: 'Tin nhắn giữ lại khi mạng lỗi.' })).toHaveCount(1)
+    expect(sockets).toBe(1)
+  } catch (error) { await captureFailure([context], testInfo); throw error }
+  finally { await context.close() }
+})

@@ -7,12 +7,17 @@ import { usePage } from '../lib/usePage'
 import { useRoomsChanged } from '../lib/roomContext'
 import type { Room, Member } from '../lib/types'
 import RoomChat from './RoomChat'
+import { Avatar, Badge, Button, Input, Skeleton } from '../components/ui'
+import { Icon } from '../components/Icon'
+import { Modal } from '../components/Modal'
+import { useMedia } from '../lib/useMedia'
+import type { PresenceUser } from '../lib/presence'
 
-function Members({ roomId }: { roomId: string }) {
+function Members({ roomId, ownerId, online }: { roomId: string; ownerId: string; online: PresenceUser[] | null }) {
   const page = usePage<Member>(`/api/rooms/${roomId}/members`)
   return <section aria-labelledby="members-title" className="members"><h2 id="members-title">Thành viên</h2>
-    <button disabled={page.loading} onClick={() => void page.refresh()}>Làm mới thành viên</button><ul>{page.items.map(member => <li key={member.userId}><span className="avatar" aria-hidden="true">{member.username[0].toUpperCase()}</span><span>{member.username}</span></li>)}</ul>
-    {page.loading && <p role="status">Đang tải thành viên…</p>}
+    <button disabled={page.loading} onClick={() => void page.refresh()}>Làm mới thành viên</button><ul>{page.items.map(member => <li key={member.userId}><Avatar name={member.username} /><div className="member-info"><strong title={member.username}>{member.username}</strong><small>{online === null ? "Đang xác định…" : online.some(user => user.userId === member.userId) ? "● Trong phòng" : "○ Ngoài phòng"}</small></div>{member.userId === ownerId && <Badge>Chủ phòng</Badge>}</li>)}</ul>
+    {page.loading && <Skeleton label="Đang tải thành viên…" />}
     {!page.loading && !page.error && !page.items.length && <p>Chưa có thành viên.</p>}
     {page.error && <div role="alert" className="error">{page.error} <button onClick={() => void page.retry()}>Thử lại thành viên</button></div>}
     {page.cursor && !page.error && <button disabled={page.loading} onClick={() => void page.more()}>Thêm thành viên khác</button>}
@@ -20,6 +25,11 @@ function Members({ roomId }: { roomId: string }) {
 }
 function RoomContent({ roomId, targetId, targetVisit }: { roomId: string; targetId: string | null; targetVisit: string }) {
   const { session } = useSession()
+  const narrow = useMedia('(max-width: 1100px)')
+  const [expanded, setExpanded] = useState(true)
+  const [memberDrawer, setMemberDrawer] = useState(false)
+  const [invite, setInvite] = useState(false)
+  const [online, setOnline] = useState<PresenceUser[] | null>(null)
   const [room, setRoom] = useState<Room | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -52,20 +62,21 @@ function RoomContent({ roomId, targetId, targetVisit }: { roomId: string; target
     if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) { setError('Tên đăng nhập cần 3–32 chữ cái tiếng Anh, chữ số hoặc dấu _.'); return }
     pending.current = true
     setBusy(true); setError(''); setNotice('')
-    try { await api<void>(`/api/rooms/${roomId}/members`, { method: 'POST', body: { username } }); setMembersVersion(value => value + 1); setNotice('Đã thêm thành viên.'); form.reset() }
+    try { await api<void>(`/api/rooms/${roomId}/members`, { method: 'POST', body: { username } }); setMembersVersion(value => value + 1); setNotice('Đã thêm thành viên.'); form.reset(); setInvite(false) }
     catch (failure) { setError(errorText(failure)) } finally { pending.current = false; setBusy(false) }
   }
-  if (!room) return <section className="page">{error ? <div role="alert" className="error">{error} <button onClick={() => { setError(''); setRetry(value => value + 1) }}>Thử lại phòng</button></div> : <p role="status">Đang tải thông tin phòng…</p>}</section>
+  if (!room) return <section className="page">{error ? <div role="alert" className="error">{error} <button onClick={() => { setError(''); setRetry(value => value + 1) }}>Thử lại phòng</button></div> : <Skeleton label="Đang tải thông tin phòng…" />}</section>
   const owner = room.ownerId === session?.user.id
-  return <section className="page"><div className="room-heading"><div><p className="eyebrow">{room.visibility === 'private' ? 'PHÒNG RIÊNG TƯ' : 'PHÒNG CÔNG KHAI'}</p><h1>{room.name}</h1><p className="muted">{room.description || 'Chưa có mô tả.'}</p></div>
-    {!owner && <button disabled={busy} onClick={() => setConfirmLeave(true)}>Rời phòng</button>}</div>
-    {confirmLeave && <div className="notice"><p>Rời phòng này? Bạn sẽ mất quyền truy cập cho tới khi tham gia lại.</p><div className="actions"><button disabled={busy} onClick={() => void leave()}>{busy ? 'Đang rời…' : 'Xác nhận rời phòng'}</button><button disabled={busy} onClick={() => setConfirmLeave(false)}>Hủy</button></div></div>}
-    {error && <p role="alert" className="error">{error}</p>}{notice && <p role="status" className="notice">{notice}</p>}
-    <div className="room-columns"><RoomChat roomId={roomId} targetId={targetId} targetVisit={targetVisit} />
-      <div><Members key={membersVersion} roomId={roomId} />
-        {owner && room.visibility === 'private' && <form className="invite" onSubmit={addMember}><label htmlFor="member-name">Thêm bằng tên đăng nhập</label><input id="member-name" name="member" disabled={busy} maxLength={32} required autoComplete="off" /><button disabled={busy}>{busy ? 'Đang xử lý…' : 'Thêm thành viên'}</button></form>}
-        {owner && <p className="muted">Bạn là chủ phòng. Bản đầu chưa hỗ trợ chuyển chủ hoặc rời phòng của mình.</p>}
-      </div></div>
+  const memberPanel = <><Members key={membersVersion} roomId={roomId} ownerId={room.ownerId} online={online} />{owner && <p className="member-note">Bạn là chủ phòng. Chỉ chủ phòng có thể mời thêm người vào phòng riêng tư.</p>}</>
+  return <section className="room-page"><header className="room-heading"><div className="room-heading-name"><span className="room-header-icon"><Icon name={room.visibility === 'private' ? 'lock' : 'hash'} size={24} /></span><div><h1 title={room.name}>{room.name}</h1><p className="muted" title={room.description ?? ''}>{room.description || (room.visibility === 'private' ? 'Không gian riêng cho các thành viên được mời.' : 'Không gian trò chuyện chung của mọi người.')}</p></div></div>
+    <div className="actions"><Badge>{room.visibility === 'private' ? 'Riêng tư' : 'Công khai'}</Badge>{owner && room.visibility === 'private' && <Button variant="ghost" onClick={() => setInvite(true)}><Icon name="plus" size={17} />Mời thành viên</Button>}<Button variant="ghost" aria-label="Xem thành viên" aria-expanded={narrow ? memberDrawer : expanded} onClick={() => narrow ? setMemberDrawer(true) : setExpanded(value => !value)}><Icon name="users" /></Button>{!owner && <Button variant="ghost" disabled={busy} onClick={() => setConfirmLeave(true)}>Rời phòng</Button>}</div></header>
+    {error && !invite && !confirmLeave && <p role="alert" className="error room-alert">{error}</p>}{notice && <p role="status" className="notice room-alert">{notice}</p>}
+    <div className={`room-columns${!narrow && expanded ? ' with-members' : ''}`}><RoomChat roomId={roomId} targetId={targetId} targetVisit={targetVisit} onPresence={setOnline} />
+      {!narrow && expanded && <aside className="member-panel"><Button variant="ghost" className="panel-collapse" aria-label="Thu gọn thành viên" onClick={() => setExpanded(false)}><Icon name="close" size={16} /></Button>{memberPanel}</aside>}
+    </div>
+    {narrow && memberDrawer && <Modal title="Thành viên phòng" drawer onClose={() => setMemberDrawer(false)}>{memberPanel}</Modal>}
+    {invite && <Modal title="Mời thành viên" onClose={() => setInvite(false)}><p className="muted">Thêm một người bạn vào {room.name} bằng tên đăng nhập của họ.</p><form className="invite" onSubmit={addMember}><label htmlFor="member-name">Thêm bằng tên đăng nhập</label><Input id="member-name" name="member" disabled={busy} maxLength={32} required autoComplete="off" placeholder="Ví dụ: ten_nguoi_dung" /><small>Nhập chính xác username, không cần ký tự @.</small>{error && <p role="alert" className="error">{error}</p>}<div className="form-actions"><Button disabled={busy} onClick={() => setInvite(false)}>Hủy</Button><Button type="submit" variant="primary" disabled={busy}>{busy ? 'Đang xử lý…' : 'Thêm thành viên'}</Button></div></form></Modal>}
+    {confirmLeave && <Modal title="Rời phòng này?" onClose={() => setConfirmLeave(false)}><p className="muted">Bạn sẽ mất quyền truy cập cho tới khi tham gia lại.</p>{error && <p role="alert" className="error">{error}</p>}<div className="form-actions"><Button disabled={busy} onClick={() => setConfirmLeave(false)}>Hủy</Button><Button variant="danger" disabled={busy} onClick={() => void leave()}>{busy ? 'Đang rời…' : 'Xác nhận rời phòng'}</Button></div></Modal>}
   </section>
 }
 export default function RoomPage() {

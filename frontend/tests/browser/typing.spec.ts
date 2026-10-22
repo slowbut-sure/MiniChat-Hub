@@ -20,7 +20,7 @@ test('room presence and typing use real SignalR and clean up on disconnect', asy
       await page.getByLabel('Tên đăng nhập').fill(names[index])
       await page.getByLabel('Mật khẩu', { exact: true }).fill(password)
       await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
-      await expect(page.getByLabel('Trạng thái kết nối')).toHaveText('Connected')
+      await expect(page.getByLabel('Trạng thái kết nối')).toHaveText('Đã kết nối')
       await page.getByRole('link', { name: 'Typing test', exact: true }).click()
       await expect(page.getByLabel('Tin nhắn', { exact: true })).toBeEnabled()
     }

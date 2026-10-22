@@ -3,6 +3,8 @@ import type { FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import { api, errorText, isAborted } from '../lib/api'
 import { startSession, useSession } from '../lib/session'
+import { Brand, Button, Input } from '../components/ui'
+import { Icon } from '../components/Icon'
 import type { Account, Session } from '../lib/types'
 
 export default function AuthPage({ register = false }: { register?: boolean }) {
@@ -41,22 +43,22 @@ export default function AuthPage({ register = false }: { register?: boolean }) {
     finally { if (!controller.signal.aborted) setBusy(false) }
   }
   return <main className="auth-shell">
-    <section className="auth-story"><Link className="brand" to="/login"><span className="brand-mark">m.</span> MiniChat Hub</Link>
+    <section className="auth-story"><Link className="brand-link" to="/login"><Brand /></Link>
       <div><p className="eyebrow">KHÔNG GIAN CỦA NHÓM BẠN</p><h1>Kết nối nhóm.<br />Bắt đầu từ một<br /><em>cuộc trò chuyện.</em></h1>
         <p className="story-copy">Tìm phòng chung, tạo không gian riêng và cùng xây dựng những ý tưởng mới.</p></div>
-      <p className="muted">MiniChat Hub · Phiên bản đầu tiên</p></section>
+      <div className="auth-details"><span><Icon name="hash" /> Phòng cho mọi ý tưởng</span><span><Icon name="lock" /> Không gian cho nhóm bạn</span><span><Icon name="chat" /> Trò chuyện, luôn liền mạch</span></div></section>
     <section className="auth-panel" aria-labelledby="auth-title"><p className="eyebrow">CHÀO MỪNG BẠN</p>
       <h2 id="auth-title">{register ? 'Tạo tài khoản' : 'Đăng nhập'}</h2>
       <p className="muted">{register ? 'Chọn tên để mọi người dễ dàng tìm thấy bạn.' : 'Tiếp tục với không gian của bạn.'}</p>
       {!register && search.has('registered') && <p role="status" className="notice">Tạo tài khoản thành công. Hãy đăng nhập.</p>}
       {expired && !register && <p role="status" className="notice">Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.</p>}
       <form onSubmit={submit} noValidate aria-busy={busy}>
-        <label htmlFor="username">Tên đăng nhập</label><input id="username" name="username" autoComplete="username" maxLength={32} required aria-describedby="username-help" />
+        <label htmlFor="username">Tên đăng nhập</label><Input id="username" name="username" autoComplete="username" maxLength={32} required aria-describedby="username-help" />
         <small id="username-help">3–32 ký tự: a–z, A–Z, 0–9 hoặc dấu _.</small>
-        <label htmlFor="password">Mật khẩu</label><input id="password" name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'} maxLength={128} required aria-describedby={register ? 'password-help' : undefined} />
+        <label htmlFor="password">Mật khẩu</label><Input id="password" name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'} maxLength={128} required aria-describedby={register ? 'password-help' : undefined} />
         {register && <small id="password-help">12–128 ký tự, gồm chữ cái và chữ số.</small>}
         {error && <p role="alert" className="error">{error}</p>}
-        <button className="primary wide" disabled={busy}>{busy ? 'Đang xử lý…' : register ? 'Tạo tài khoản' : 'Đăng nhập'}</button>
+        <Button type="submit" variant="primary" className="wide" disabled={busy}>{busy ? 'Đang xử lý…' : register ? 'Tạo tài khoản' : 'Đăng nhập'}</Button>
       </form>
       <p>{register ? 'Đã có tài khoản? ' : 'Chưa có tài khoản? '}<Link to={register ? '/login' : '/register'}>{register ? 'Đăng nhập' : 'Đăng ký ngay'}</Link></p>
       <p className="session-note">Phiên chỉ được giữ trong bộ nhớ. Tải lại trang hoặc đóng tab sẽ cần đăng nhập lại.</p>

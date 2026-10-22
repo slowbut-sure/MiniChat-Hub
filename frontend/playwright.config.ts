@@ -1,6 +1,7 @@
 import { defineConfig } from '@playwright/test'
 
 export default defineConfig({
+  metadata: { captureUiScreenshots: process.env.UI_SCREENSHOTS === '1' },
   testDir: './tests/browser',
   workers: 1,
   timeout: 60_000,
